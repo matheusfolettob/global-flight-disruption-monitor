@@ -195,3 +195,30 @@ def test_cycle_records_ingestion_run(new_session):
         run = session.scalars(select(m.IngestionRun)).one()
         assert run.snapshots_stored == len(DEFAULT_SCENARIOS)
         assert run.status.value == "succeeded"
+
+
+class _PaidTracks(SimulatorProvider):
+    """Simulador que se comporta como o FR24: a trilha completa custa créditos."""
+
+    track_on_demand = True
+
+    def __init__(self, anchor, scenarios):
+        super().__init__(anchor, scenarios)
+        self.track_calls = 0
+
+    def fetch_track(self, external_id, now):
+        self.track_calls += 1
+        return super().fetch_track(external_id, now)
+
+
+def test_paid_tracks_are_only_fetched_when_needed(new_session):
+    normal = _PaidTracks(ANCHOR, (NORMAL,))
+    poll(new_session, normal, start=-30, end=120)
+    assert normal.track_calls == 0
+
+    diverting = _PaidTracks(ANCHOR, (CANDIDATE_CHANGE,))
+    poll(new_session, diverting, start=-30, end=160)
+    with new_session() as session:
+        event = events_by_flight(session)[CANDIDATE_CHANGE.flight_number]
+        assert event.closure_reason == ClosureReason.POST_LANDING_WINDOW_ELAPSED
+    assert 0 < diverting.track_calls < 14

@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://gfdm:gfdm@localhost:5432/gfdm"
 
-    # Provedor de dados ativo: simulator agora; flightradar24 quando o adapter existir (D1).
+    # Provedor de dados ativo: simulator ou flightradar24 (D1).
     provider: str = "simulator"
 
     # Companhias monitoradas, códigos ICAO separados por vírgula (Q4, Q5: Vueling primeiro).
@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     # sandbox: token de sandbox do FR24, dados fixos e sem custo, para validar a integração.
     # production: dados reais, consome créditos do plano Explorer.
     fr24_env: Literal["sandbox", "production"] = "sandbox"
+    # Prefixo do sandbox na URL do FR24. Mude só se o painel da API mostrar outro caminho.
+    fr24_sandbox_path: str = "/api/sandbox"
     aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
