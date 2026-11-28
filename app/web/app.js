@@ -96,7 +96,7 @@ function renderTop() {
   $("kpis").innerHTML = `
     <div class="kpi"><label>Tracked flights</label><b>${s.flights_tracked}</b></div>
     <div class="kpi alert"><label>Active alerts</label><b>${s.active_alerts}</b></div>
-    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}${methodKpi()}`;
+    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
   $("n-all").textContent = S.live.length;
   $("n-alert").textContent = S.live.filter((f) => f.alert_id).length;
 }
@@ -114,6 +114,19 @@ function credits(s) {
     <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
     ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}
     ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}</div>`;
+}
+
+// OpenSky credits left today (resets 00:00 UTC). Positions pause below the reserve.
+function openskyKpi(s) {
+  if (s.opensky_daily_credits == null) return "";
+  const left = s.opensky_credits_remaining, total = s.opensky_daily_credits, reserve = s.opensky_credit_reserve || 0;
+  const pct = left == null ? null : Math.max(0, Math.min(100, Math.round((left / total) * 100)));
+  const level = left == null ? "" : left <= reserve ? "full" : pct <= 20 ? "high" : "";
+  const read = s.opensky_remaining_at ? `, read ${hm(s.opensky_remaining_at)}` : "";
+  return `<div class="kpi credits ${level}" title="OpenSky credits left today${read}. Resets at 00:00 UTC; positions pause below ${nf.format(reserve)}.">
+    <label>OpenSky left today</label><b>${left == null ? "—" : nf.format(left)}<em>/ ${nf.format(total)}</em></b>
+    ${pct == null ? `<small class="month">no call yet</small>` : `<i class="bar"><i style="width:${pct}%"></i></i>`}
+    ${left != null && left <= reserve ? `<small class="month full">paused until 00:00Z</small>` : ""}</div>`;
 }
 
 // ---------------------------------------------------------------- collection method
