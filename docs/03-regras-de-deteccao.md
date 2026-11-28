@@ -34,7 +34,7 @@ com a mesma entrada não muda nada, ou seja, é idempotente.
 | 2 | Trajetória se afasta do destino planejado e está alinhada com outro aeroporto | `possible`, candidato `inferred`, confiança calculada |
 | 3 | Aeronave no solo junto a outro aeroporto, pelas posições (pouso observado) | `confirmed`, candidato `observed`, confiança 1.0 (D9), **sem** marcar pouso nem horário (D15) |
 | 4 | Provedor informa pouso fora do destino planejado | `landed`, com aeroporto e horário reais do provedor (D9, D15) |
-| 5 | Pouso no destino planejado de um evento só inferido | `closed`, motivo `dismissed` (D13, regra simples) |
+| 5 | Pouso no destino planejado de um evento só inferido, ou confirmado só pelo pouso observado (sem sinal do provedor) | `closed`, motivo `dismissed` (D13; Q7: parada que segue ao destino não conta) |
 | 6 | Passaram `POST_LANDING_WINDOW_MINUTES` desde o horário real do pouso | `closed`, motivo `post_landing_window_elapsed` |
 | 7 | Evento sem pouso informado, `STALE_EVENT_TIMEOUT_MINUTES` (180) após o último dado | `closed`, motivo `no_landing_reported` (D16), via `expire_stale()` |
 
@@ -83,6 +83,7 @@ Avaliando a cada minuto (`tests/test_detection.py`):
 | Retorno à origem | t=26, possível (trajetória) | t=33 | t=76 |
 | Troca de alternado | t=66, SBKP inferido; muda para SBCF em t=84 | t=100 | t=148 (pouso t=118 + 30) |
 | Confirmação tardia | t=49, SBKP inferido; no solo em t=56 vira `confirmed` (D9) | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
+| Parada e segue | t=49, SBKP inferido; no solo em t=56 vira `confirmed` | nenhum | t=100, descartado ao pousar em GRU (Q7) |
 
 Com polling de 15 minutos, os testes confirmam que todos chegam ao mesmo resultado final
 (aeroporto, tipo e horário de encerramento) e que os cenários sem diversão continuam sem

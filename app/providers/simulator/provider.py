@@ -122,7 +122,12 @@ class SimulatorProvider(FlightDataProvider):
             frac = (t_min - prev.t_min) / (nxt.t_min - prev.t_min)
         lat = prev.latitude + (nxt.latitude - prev.latitude) * frac
         lon = prev.longitude + (nxt.longitude - prev.longitude) * frac
-        on_ground = t_min <= wps[0].t_min or t_min >= wps[-1].t_min
+        on_ground = (
+            t_min <= wps[0].t_min
+            or t_min >= wps[-1].t_min
+            # Parada no meio do voo: dois waypoints seguidos no solo.
+            or (prev.altitude_ft == 0 and (nxt.altitude_ft == 0 or frac == 0))
+        )
         return FlightPosition(
             observed_at=self._at(scenario, t_min),
             latitude=lat,

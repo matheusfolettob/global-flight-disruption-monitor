@@ -192,6 +192,41 @@ LATE_CONFIRMATION = Scenario(
     },
 )
 
+TECHNICAL_STOP = Scenario(
+    name="parada_e_segue",
+    description=(
+        "FLN -> GRU pousa em Viracopos, fica 24 minutos no solo e segue para Guarulhos. "
+        "O provedor nunca marca diversão. Pela Q7, não conta: o evento é descartado."
+    ),
+    airline_code="SIM",
+    flight_number="700",
+    origin_icao="SBFL",
+    planned_destination_icao="SBGR",
+    waypoints=(
+        at_airport(0, "SBFL"),
+        between(15, "SBFL", "SBGR", 0.30, 30000, 450),
+        between(35, "SBFL", "SBGR", 0.80, 18000, 380),
+        between(45, "SBGR", "SBKP", 0.55, 7000, 250),
+        between(52, "SBGR", "SBKP", 0.90, 3000, 180),
+        at_airport(56, "SBKP"),
+        at_airport(80, "SBKP"),
+        between(90, "SBKP", "SBGR", 0.50, 6000, 250),
+        at_airport(100, "SBGR"),
+    ),
+    provider_updates=(
+        U(-30, status="scheduled", diverted=False, reported_destination_icao="SBGR"),
+        U(0, status="en_route"),
+        U(102, status="landed", actual_arrival_icao="SBGR", actual_arrival_t_min=100),
+    ),
+    expected={
+        "event": "diversion",
+        "stop_airport": "SBKP",
+        "stop_t_min": 56,
+        "landing_t_min": 100,
+        "note": "pouso fora do plano que depois segue ao destino não conta (Q7)",
+    },
+)
+
 DEFAULT_SCENARIOS: tuple[Scenario, ...] = (
     NORMAL,
     HOLDING,
@@ -199,4 +234,5 @@ DEFAULT_SCENARIOS: tuple[Scenario, ...] = (
     RETURN_TO_ORIGIN,
     CANDIDATE_CHANGE,
     LATE_CONFIRMATION,
+    TECHNICAL_STOP,
 )

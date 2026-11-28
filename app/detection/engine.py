@@ -88,11 +88,12 @@ def evaluate(
     event = current
     reasons: list[str] = []
 
-    # Pouso no destino planejado: descarta hipótese só inferida (D13, regra simples).
+    # Pouso no destino planejado: descarta a hipótese só inferida (D13, regra simples) e
+    # também a parada fora do plano que depois seguiu ao destino, sem sinal do provedor (Q7).
     landed_at_planned = (landing and landing.icao == planned) or (ground and ground.icao == planned)
     if landed_at_planned:
         evidence = (landing or ground).evidence
-        if event and event.is_active and event.candidate_airport_source == ValueSource.INFERRED:
+        if event and _dismissable(event):
             event = _update(
                 event,
                 state=EventState.CLOSED,
@@ -100,7 +101,7 @@ def evaluate(
                 closure_reason=ClosureReason.DISMISSED,
                 evidence=(*event.evidence, evidence),
             )
-            reasons.append(f"pousou no destino planejado {planned}; hipótese descartada")
+            reasons.append(f"pousou no destino planejado {planned}; evento descartado")
             return DetectionResult(event, changed=True, reasons=tuple(reasons))
         if event is None or event.state not in (EventState.CONFIRMED, EventState.LANDED):
             return DetectionResult(event, changed=False)
@@ -284,6 +285,19 @@ def _reported_landing(snapshot: FlightSnapshot) -> _Landing | None:
             airport_icao=snapshot.actual_arrival_icao,
         ),
     )
+
+
+def _dismissable(event: FlightEvent) -> bool:
+    """Evento que um pouso no destino planejado desfaz.
+
+    Hipótese só inferida (D13) ou diversão confirmada só pelo pouso observado, sem sinal
+    do provedor: se o voo chegou ao destino planejado, foi uma parada que não conta (Q7).
+    """
+    if event.state not in (EventState.POSSIBLE, EventState.CONFIRMED):
+        return False
+    if event.candidate_airport_source == ValueSource.INFERRED:
+        return True
+    return event.provider_signal_observed_at is None
 
 
 def _ground_contact(

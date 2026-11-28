@@ -18,6 +18,7 @@ from app.providers.simulator.scenarios import (
     LATE_CONFIRMATION,
     NORMAL,
     RETURN_TO_ORIGIN,
+    TECHNICAL_STOP,
 )
 
 ANCHOR = datetime(2026, 11, 28, 15, 0, tzinfo=UTC)
@@ -167,6 +168,20 @@ def test_landing_never_reported_closes_after_timeout():
 def test_expire_stale_ignores_landed_events():
     landed = first(run(DIVERSION), lambda e: e.state == EventState.LANDED).event
     assert not expire_stale(landed, at(50), at(500), 180).changed
+
+
+@pytest.mark.parametrize("step_min", [1, 15])
+def test_technical_stop_that_continues_to_destination_is_dismissed(step_min):
+    """Q7: pousou fora do plano e depois seguiu ao destino planejado; não conta."""
+    steps = run(TECHNICAL_STOP, step_min=step_min)
+    confirmed = first(steps, lambda e: e.state == EventState.CONFIRMED)
+    assert confirmed is not None
+    assert confirmed.event.candidate_airport_icao == "SBKP"
+    final = steps[-1].event
+    assert final.state == EventState.CLOSED
+    assert final.closure_reason == ClosureReason.DISMISSED
+    assert final.actual_landing_icao is None
+    assert final.closed_at >= at(TECHNICAL_STOP.expected["landing_t_min"])
 
 
 @pytest.mark.parametrize(

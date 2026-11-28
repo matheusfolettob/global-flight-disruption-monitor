@@ -67,3 +67,20 @@ registre a data.
   após o último dado (`STALE_EVENT_TIMEOUT_MINUTES`).
 - **D4 x D1:** o AeroAPI Standard (mínimo de US$ 100/mês) não cabe no orçamento de US$ 20.
   A escolha do provedor precisa considerar isso.
+
+## Rodada 2 · 28/11/2026
+
+As respostas completas estão no [formulário do MVP local](https://claude.ai/artifact/43qDmLJ6JG7hE8Qeb4J6W6)
+e no Documento Mestre. As que mudam o código, por enquanto:
+
+- **Q4 e Q5:** começar com uma companhia, a Vueling. **Q6:** voos domésticos e internacionais.
+  Os cenários do simulador ainda usam aeroportos brasileiros; a troca para a malha da Vueling
+  fica para um próximo PR.
+- **Q7:** pouso fora do plano que depois segue ao destino planejado não conta. Se o evento foi
+  confirmado só pelo pouso observado (sem sinal do provedor) e o voo pousa no destino planejado,
+  ele é descartado (`dismissed`). Cenário `parada_e_segue` no simulador.
+- **Q9:** alternado candidato só entre aeroportos grandes e médios do OurAirports (vale para a
+  carga de aeroportos, D20).
+- **Q18:** o painel mostra "atualizado há X min" e destaca acima de 30 min.
+- **Q1 e Q3:** provedor e teto de gasto continuam em aberto (Matheus está avaliando a antena
+  Wingbits).
