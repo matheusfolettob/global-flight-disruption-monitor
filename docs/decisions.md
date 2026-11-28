@@ -90,3 +90,8 @@ and in the Master Document. The ones that affect the code so far:
   `MONITORED_AIRLINES=VLG`). The API fields keep ICAO and the dashboard converts (VLG → VY);
   the texts the engine writes (reasons and evidence) already use IATA, with ICAO only as a
   fallback for an airport without IATA.
+- **Collection method (11/28):** both methods stay implemented and are switched in the
+  dashboard: Flightradar24 only (`fr24`) and Flightradar24 + OpenSky positions (`hybrid`).
+  Each cycle and each event stores the method that produced it, to build a comparison base.
+  The FR24 daily credit cap applies in every method; OpenSky positions pause near the end of
+  its daily allowance (4,000 credits, Standard account).

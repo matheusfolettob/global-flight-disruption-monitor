@@ -86,6 +86,16 @@ class Provider(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class RuntimeSetting(Base):
+    """Settings changed from the dashboard while running (e.g. the collection method)."""
+
+    __tablename__ = "runtime_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
+
+
 class Airport(Base):
     __tablename__ = "airports"
 
@@ -156,6 +166,8 @@ class IngestionRun(Base):
     snapshots_stored: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error_summary: Mapped[str | None] = mapped_column(Text)
+    # Collection method active in this cycle ("fr24", "hybrid", "simulator"): comparison base.
+    collection_method: Mapped[str | None] = mapped_column(String(20))
 
     __table_args__ = (Index("ix_ingestion_runs_started_at", "started_at"),)
 
@@ -291,6 +303,8 @@ class FlightEvent(Base):
     closure_reason: Mapped[ClosureReason | None] = mapped_column(
         _enum(ClosureReason, "closure_reason")
     )
+    # Collection method active when the event was detected (comparison base between methods).
+    collection_method: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
 

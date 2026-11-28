@@ -43,6 +43,8 @@ class CycleSettings:
     stale_event_timeout_minutes: int = 180
     max_tracks_per_cycle: int = 20
     """Provedores em que a trilha custa créditos: no máximo tantas trilhas por ciclo."""
+    collection_method: str | None = None
+    """Method active in this cycle (fr24, hybrid, simulator); stamped on cycle and events."""
 
 
 class _Airports:
@@ -85,7 +87,12 @@ def run_cycle(
     _ensure_airports(session, provider)
     airports = _Airports(session)
 
-    run = m.IngestionRun(provider_id=provider_id, started_at=now, status=IngestionStatus.RUNNING)
+    run = m.IngestionRun(
+        provider_id=provider_id,
+        started_at=now,
+        status=IngestionStatus.RUNNING,
+        collection_method=settings.collection_method,
+    )
     session.add(run)
     session.flush()
 
@@ -463,7 +470,12 @@ def _save_event(
         else set()
     )
     if row is None:
-        row = m.FlightEvent(id=uuid.uuid4(), flight_id=flight_id, occurrence_seq=1)
+        row = m.FlightEvent(
+            id=uuid.uuid4(),
+            flight_id=flight_id,
+            occurrence_seq=1,
+            collection_method=settings.collection_method,
+        )
         session.add(row)
 
     row.type = event.type

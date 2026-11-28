@@ -85,6 +85,36 @@ and the full track (40 credits) is only fetched for flights with an open alert.
 collecting and the cycle shows the error "daily credit cap reached"; it resumes on its own
 when the 24 h total drops. To go back to fictional data: `PROVIDER=simulator`.
 
+### Collection method (switch in the dashboard)
+
+The dashboard has a selector for how data is collected. The change takes effect on the next
+cycle, with no restart; every cycle and every alert records the method that produced it, so
+the two can be compared later (`GET /alerts?method=fr24` or `?method=hybrid`).
+
+- **Flightradar24 only** (`fr24`, the default): every cycle reads the flight summary of every
+  Vueling flight in the air. About 2 credits per flight per cycle.
+- **Flightradar24 + OpenSky** (`hybrid`): OpenSky positions every 2 min feed the map and the
+  trajectory detection; Flightradar24 finds each flight once and then reads again only
+  flights with an open event. About 1,000 FR24 credits a day plus about 2,900 OpenSky credits.
+
+The FR24 daily cap (`FR24_DAILY_CREDIT_CAP`) applies in both. OpenSky has its own limit:
+4,000 credits a day on a Standard account, reset at 00:00 UTC. The monitor reads the credits
+left after each call, shows them in the dashboard and pauses positions when fewer than
+`OPENSKY_CREDIT_RESERVE` (200) are left.
+
+To make the hybrid method available (one time):
+
+1. Create a free account at [opensky-network.org](https://opensky-network.org) and sign in.
+2. Open your account page, go to **API Client** and create a client.
+3. Copy its client id and client secret into `.env`:
+   ```
+   OPENSKY_CLIENT_ID=your-client-id
+   OPENSKY_CLIENT_SECRET=your-client-secret
+   ```
+4. Restart: `./scripts/stop.sh` and then `./scripts/start.sh`.
+
+Until then the dashboard shows the hybrid option as unavailable.
+
 ### One day of real operation (test)
 
 To look for real diversions in a past day (last 30 days) without storing anything:

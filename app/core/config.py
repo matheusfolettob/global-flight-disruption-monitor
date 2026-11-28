@@ -37,6 +37,21 @@ class Settings(BaseSettings):
     fr24_monthly_allowance: int = 60000
     aeroapi_key: SecretStr | None = None
 
+    # OpenSky Network (free live positions for the map and trajectory detection). Create an API
+    # client in your OpenSky account; empty = OpenSky off.
+    opensky_client_id: str | None = None
+    opensky_client_secret: SecretStr | None = None
+    opensky_interval_minutes: int = 2
+    # Bounding box lamin,lomin,lamax,lomax: Europe, Canaries and North Africa (4 credits/call).
+    opensky_bbox: str = "27,-19,62,33"
+    # OpenSky daily allowance (Standard account: 4,000) and the reserve kept untouched: positions
+    # pause when fewer credits than this are left today.
+    opensky_daily_credits: int = 4000
+    opensky_credit_reserve: int = 200
+
+    # Collection method used until one is picked in the dashboard: "fr24" or "hybrid".
+    collection_method: Literal["fr24", "hybrid"] = "fr24"
+
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
     # worker sobe (os cenários acontecem "ao vivo" a partir daí).
     simulator_anchor: datetime | None = None
