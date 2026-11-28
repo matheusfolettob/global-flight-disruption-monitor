@@ -11,10 +11,12 @@ Ordem das regras (cada uma pode só *subir* o estado, nunca regredir):
    planejado) -> ``confirmed``, aeroporto ``observed``.
 2. Trajetória se afastando do destino planejado e alinhada com outro aeroporto ->
    ``possible``, aeroporto ``inferred`` com confiança.
-3. Pouso (informado pelo provedor ou aeronave no solo junto a um aeroporto) fora do
-   destino planejado -> ``landed``.
-4. Pouso no destino planejado de um evento só inferido -> ``closed`` (descartado).
-5. Janela pós-pouso esgotada (horário REAL do pouso + N min) -> ``closed``.
+3. Aeronave no solo junto a outro aeroporto (pela trajetória) -> reforça ``possible``;
+   não vira pouso, porque o horário real do pouso vem só do provedor (D15).
+4. Pouso informado pelo provedor fora do destino planejado -> ``landed`` (D9).
+5. Pouso no destino planejado de um evento só inferido -> ``closed`` (descartado).
+6. Janela pós-pouso esgotada (horário REAL do pouso + N min) -> ``closed``.
+7. Sem pouso informado, N min após o último dado -> ``closed`` (``expire_stale``, D16).
 """
 
 from dataclasses import dataclass, field
@@ -80,20 +82,23 @@ def evaluate(
 
     observed = _provider_candidate(snapshot, planned)
     inferred = None if observed else _trajectory_candidate(track, airports, origin, planned, config)
-    landing = _landing(snapshot, track, airports, config)
+    landing = _reported_landing(snapshot)  # D15: pouso e horário real só do provedor
+    ground = _ground_contact(track, airports, config)
 
     event = current
     reasons: list[str] = []
 
-    # Pouso no destino planejado: descarta hipótese só inferida; senão nada a fazer.
-    if landing and landing.icao == planned:
+    # Pouso no destino planejado: descarta hipótese só inferida (D13, regra simples).
+    landed_at_planned = (landing and landing.icao == planned) or (ground and ground.icao == planned)
+    if landed_at_planned:
+        evidence = (landing or ground).evidence
         if event and event.is_active and event.candidate_airport_source == ValueSource.INFERRED:
             event = _update(
                 event,
                 state=EventState.CLOSED,
                 closed_at=now,
                 closure_reason=ClosureReason.DISMISSED,
-                evidence=(*event.evidence, landing.evidence),
+                evidence=(*event.evidence, evidence),
             )
             reasons.append(f"pousou no destino planejado {planned}; hipótese descartada")
             return DetectionResult(event, changed=True, reasons=tuple(reasons))
@@ -101,28 +106,32 @@ def evaluate(
             return DetectionResult(event, changed=False)
 
     candidate = observed or inferred
-    if landing and landing.icao != planned and candidate is None:
+    if candidate is None and ground and ground.icao != planned:
+        # No solo junto a outro aeroporto, sem confirmação do provedor: forte indício,
+        # mas continua 'possible' e sem horário de pouso (D9, D15).
         candidate = _Candidate(
-            landing.icao, landing.source, config.inferred_landing_confidence, landing.evidence
+            ground.icao, ValueSource.INFERRED, config.ground_contact_confidence, ground.evidence
         )
 
     if candidate is not None:
         event, why = _apply_candidate(event, candidate, snapshot, origin, planned, now)
         reasons.extend(why)
 
-    if event is not None and landing and landing.icao != planned:
-        if can_transition(event.state, EventState.LANDED) or (
-            event.state == EventState.LANDED and _better_landing(event, landing)
-        ):
-            event = _update(
-                event,
-                state=EventState.LANDED,
-                actual_landing_icao=landing.icao,
-                actual_landing_at=landing.at,
-                actual_landing_source=_strongest(event.actual_landing_source, landing.source),
-                evidence=_add_evidence(event.evidence, landing.evidence),
-            )
-            reasons.append(f"pouso em {landing.icao} às {landing.at.isoformat()}")
+    if (
+        event is not None
+        and landing
+        and landing.icao != planned
+        and can_transition(event.state, EventState.LANDED)
+    ):
+        event = _update(
+            event,
+            state=EventState.LANDED,
+            actual_landing_icao=landing.icao,
+            actual_landing_at=landing.at,
+            actual_landing_source=ValueSource.OBSERVED,
+            evidence=_add_evidence(event.evidence, landing.evidence),
+        )
+        reasons.append(f"pouso em {landing.icao} às {landing.at.isoformat()}")
 
     if (
         event is not None
@@ -259,28 +268,30 @@ def _trajectory_candidate(
     )
 
 
-def _landing(
-    snapshot: FlightSnapshot,
-    track: list[FlightPosition],
-    airports: dict[str, Airport],
-    config: DetectionConfig,
+def _reported_landing(snapshot: FlightSnapshot) -> _Landing | None:
+    """Pouso informado pelo provedor (única fonte aceita para o horário real, D15)."""
+    if not (snapshot.actual_arrival_icao and snapshot.actual_arrival_at):
+        return None
+    return _Landing(
+        snapshot.actual_arrival_icao,
+        snapshot.actual_arrival_at,
+        ValueSource.OBSERVED,
+        Evidence(
+            kind=EvidenceKind.LANDING_REPORTED,
+            source=ValueSource.OBSERVED,
+            observed_at=snapshot.observed_at,
+            description=f"Provedor informa pouso em {snapshot.actual_arrival_icao}",
+            airport_icao=snapshot.actual_arrival_icao,
+        ),
+    )
+
+
+def _ground_contact(
+    track: list[FlightPosition], airports: dict[str, Airport], config: DetectionConfig
 ) -> _Landing | None:
-    if snapshot.actual_arrival_icao and snapshot.actual_arrival_at:
-        return _Landing(
-            snapshot.actual_arrival_icao,
-            snapshot.actual_arrival_at,
-            ValueSource.OBSERVED,
-            Evidence(
-                kind=EvidenceKind.LANDING_REPORTED,
-                source=ValueSource.OBSERVED,
-                observed_at=snapshot.observed_at,
-                description=f"Provedor informa pouso em {snapshot.actual_arrival_icao}",
-                airport_icao=snapshot.actual_arrival_icao,
-            ),
-        )
+    """Aeronave no solo junto a um aeroporto, segundo a trajetória. Só evidência."""
     if not track or not track[-1].on_ground:
         return None
-    # Primeiro instante no solo depois do último ponto em voo.
     touchdown = track[-1]
     for p in reversed(track):
         if not p.on_ground:
@@ -289,12 +300,10 @@ def _landing(
     if touchdown is track[0]:
         return None  # nunca esteve em voo na trilha disponível
     for airport in airports.values():
-        if (
-            distance_nm(
-                touchdown.latitude, touchdown.longitude, airport.latitude, airport.longitude
-            )
-            <= config.landing_radius_nm
-        ):
+        gap = distance_nm(
+            touchdown.latitude, touchdown.longitude, airport.latitude, airport.longitude
+        )
+        if gap <= config.landing_radius_nm:
             return _Landing(
                 airport.icao_code,
                 touchdown.observed_at,
@@ -303,11 +312,39 @@ def _landing(
                     kind=EvidenceKind.APPROACH_TO_AIRPORT,
                     source=ValueSource.INFERRED,
                     observed_at=touchdown.observed_at,
-                    description=f"Aeronave no solo junto a {airport.icao_code} (pela trajetória)",
+                    description=(
+                        f"Aeronave no solo junto a {airport.icao_code} pela trajetória "
+                        "(aguardando confirmação do provedor)"
+                    ),
                     airport_icao=airport.icao_code,
                 ),
             )
     return None
+
+
+def expire_stale(
+    event: FlightEvent, last_data_at: datetime, now: datetime, timeout_minutes: int
+) -> DetectionResult:
+    """Encerra um evento sem pouso informado depois de ``timeout_minutes`` sem dados (D16).
+
+    Eventos em ``landed`` seguem a janela pós-pouso e não passam por aqui.
+    """
+    if event.state not in (EventState.POSSIBLE, EventState.CONFIRMED):
+        return DetectionResult(event, changed=False)
+    deadline = last_data_at + timedelta(minutes=timeout_minutes)
+    if now < deadline:
+        return DetectionResult(event, changed=False)
+    closed = _update(
+        event,
+        state=EventState.CLOSED,
+        closed_at=deadline,
+        closure_reason=ClosureReason.NO_LANDING_REPORTED,
+    )
+    return DetectionResult(
+        closed,
+        changed=True,
+        reasons=(f"sem pouso informado {timeout_minutes} min após o último dado",),
+    )
 
 
 # --- Aplicação ao evento -----------------------------------------------------------
@@ -387,18 +424,6 @@ def _add_evidence(existing: tuple[Evidence, ...], new: Evidence) -> tuple[Eviden
     if any(e.kind == new.kind and e.airport_icao == new.airport_icao for e in existing):
         return existing
     return (*existing, new)
-
-
-def _strongest(a: ValueSource | None, b: ValueSource) -> ValueSource:
-    return ValueSource.OBSERVED if ValueSource.OBSERVED in (a, b) else b
-
-
-def _better_landing(event: FlightEvent, landing: _Landing) -> bool:
-    """Pouso informado pelo provedor substitui um inferido pela trajetória."""
-    return (
-        landing.source == ValueSource.OBSERVED
-        and event.actual_landing_source != ValueSource.OBSERVED
-    )
 
 
 def _update(event: FlightEvent, **changes) -> FlightEvent:

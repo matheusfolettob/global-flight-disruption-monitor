@@ -11,8 +11,9 @@ O motor olha cada voo a cada ciclo e responde três perguntas:
    disse, olha a trajetória.
 2. **Para qual aeroporto?** Se o provedor informou, o aeroporto é *confirmado*. Se veio da
    trajetória, é um *destino estimado*, com grau de confiança e a evidência que o sustenta.
-3. **Já pousou?** Registra onde e quando, e encerra o alerta 30 minutos depois do horário
-   real do pouso.
+3. **Já pousou?** Registra onde e quando, segundo o provedor, e encerra o alerta 30 minutos
+   depois do horário real do pouso. Se o provedor nunca informar o pouso, o alerta encerra
+   3 horas depois do último dado do voo.
 
 Uma espera ou circuito perto do aeroporto, sozinha, não gera alerta. Um voo que parecia
 desviar mas pousa no destino planejado tem a hipótese descartada.
@@ -28,11 +29,16 @@ com a mesma entrada não muda nada, ou seja, é idempotente.
 
 | # | Regra | Resultado |
 | --- | --- | --- |
-| 1 | Provedor marca diversão (`provider_reports_diversion`) ou informa destino diferente do planejado | `confirmed`, candidato `observed`, confiança 1.0 |
+| 1 | Provedor marca diversão (`provider_reports_diversion`) ou informa destino diferente do planejado | `confirmed`, candidato `observed`, confiança 1.0 (D9) |
 | 2 | Trajetória se afasta do destino planejado e está alinhada com outro aeroporto | `possible`, candidato `inferred`, confiança calculada |
-| 3 | Pouso fora do destino planejado (informado pelo provedor ou aeronave no solo junto a um aeroporto) | `landed`, com aeroporto e horário reais |
-| 4 | Pouso no destino planejado de um evento só inferido | `closed`, motivo `dismissed` |
-| 5 | Passaram `POST_LANDING_WINDOW_MINUTES` desde o horário real do pouso | `closed`, motivo `post_landing_window_elapsed` |
+| 3 | Aeronave no solo junto a outro aeroporto, pela trajetória | Reforça `possible` (confiança 0.9), **sem** marcar pouso (D15) |
+| 4 | Provedor informa pouso fora do destino planejado | `landed`, com aeroporto e horário reais do provedor (D9, D15) |
+| 5 | Pouso no destino planejado de um evento só inferido | `closed`, motivo `dismissed` (D13, regra simples) |
+| 6 | Passaram `POST_LANDING_WINDOW_MINUTES` desde o horário real do pouso | `closed`, motivo `post_landing_window_elapsed` |
+| 7 | Evento sem pouso informado, `STALE_EVENT_TIMEOUT_MINUTES` (180) após o último dado | `closed`, motivo `no_landing_reported` (D16), via `expire_stale()` |
+
+A confiança aparece no painel em faixas (D11, `confidence_band()`): abaixo de 0,6 é **baixa**,
+de 0,6 a 0,8 é **média**, e a partir de 0,8 é **alta**. Os limites são provisórios.
 
 Se o candidato for o aeroporto de origem, o tipo do evento é `return_to_origin`. Caso
 contrário, é `diversion`.
@@ -56,8 +62,7 @@ teto em `max_inferred_confidence`.
 
 - **Estados não regridem:** `possible → confirmed → landed → closed`.
 - **Um candidato inferido nunca substitui um informado pelo provedor.**
-- **Pouso informado pelo provedor substitui um pouso inferido pela trajetória** (o campo
-  `actual_landing_source` diz qual é).
+- **Pouso e horário real só do provedor** (D15). A trajetória no solo é evidência, não pouso.
 - **Confirmação tardia:** se o provedor confirma depois do pouso, o evento ganha `confirmed_at`
   e o primeiro sinal do provedor (`provider_signal_*`), sem mudar o horário de encerramento,
   que continua contado a partir do pouso real.
@@ -75,7 +80,7 @@ Avaliando a cada minuto (`tests/test_detection.py`):
 | Desvio para alternado | t=44 (pelo provedor) | t=44 | t=80 (pouso t=50 + 30) |
 | Retorno à origem | t=26, possível (trajetória) | t=33 | t=76 |
 | Troca de alternado | t=66, SBKP inferido; muda para SBCF em t=84 | t=100 | t=148 (pouso t=118 + 30) |
-| Confirmação tardia | t=49, SBKP inferido | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
+| Confirmação tardia | t=49, SBKP inferido; no solo em t=56 continua `possible` | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
 
 Com polling de 15 minutos, os testes confirmam que todos chegam ao mesmo resultado final
 (aeroporto, tipo e horário de encerramento) e que os cenários sem diversão continuam sem
@@ -84,7 +89,7 @@ alerta.
 ## Pendências
 
 - **Thresholds provisórios:** os valores de `DetectionConfig` foram calibrados só com o
-  simulador. Precisam ser revistos com dados reais (decisão em aberto do arquivo mestre).
+  simulador. Serão calibrados depois do teste com dados reais (D10).
 - **Plano de voo:** alternados do plano ainda não entram na escolha do candidato. Quando o
   provedor confirmar que fornece esse dado, podem virar desempate (evidência
   `flight_plan_alternate`).

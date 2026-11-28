@@ -10,14 +10,15 @@ provedores externos em eventos normalizados e alertas operacionais num painel.
 
 ## Escopo do MVP
 
-- Ingestão periódica (inicialmente a cada 15 min) a partir de um provedor ou do simulador.
+- Uso pessoal, rodando localmente; orçamento de até US$ 20/mês ([decisões](docs/decisoes.md)).
+- Ingestão periódica (a cada 15 min) a partir de um provedor ou do simulador.
 - Normalização para um modelo canônico interno, independente de fornecedor.
 - Detecção de diversões possíveis e confirmadas, com evidências e grau de confiança.
 - Um alerta por ocorrência, atualizado de forma idempotente:
   **Possível → Confirmada → Pouso detectado → Encerrada** (30 min após o horário real do pouso).
 - Persistência do evento e do histórico; dashboard com alertas ativos e histórico.
 
-Detalhes completos em [`docs/`](docs/README.md).
+Detalhes completos em [`docs/`](docs/README.md). Decisões tomadas: [`docs/decisoes.md`](docs/decisoes.md).
 
 ## Stack
 
@@ -84,10 +85,14 @@ No Docker Compose, a API aplica as migrações ao subir.
 
 ### Testes e lint
 
+O projeto roda sem GitHub Actions ([D6](docs/decisoes.md)). Antes de abrir um PR:
+
 ```bash
-pytest                                   # testes de banco rodam se TEST_DATABASE_URL estiver definido
-ruff check . && ruff format --check .
+scripts/check.sh
 ```
+
+O script roda `ruff check`, `ruff format --check` e `pytest`. Os testes de schema precisam de um
+banco descartável em `TEST_DATABASE_URL`; sem ele, são pulados (o script avisa).
 
 ## Status
 

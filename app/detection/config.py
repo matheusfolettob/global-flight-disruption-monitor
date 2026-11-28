@@ -25,8 +25,9 @@ class DetectionConfig:
     """Diferença máxima entre o rumo da aeronave e o rumo até o candidato."""
 
     landing_radius_nm: float = 3.0
-    """Aeronave no solo a menos disso de um aeroporto é considerada pousada nele."""
+    """Aeronave no solo a menos disso de um aeroporto é considerada junto a ele."""
 
     base_inferred_confidence: float = 0.5
     max_inferred_confidence: float = 0.85
-    inferred_landing_confidence: float = 0.9
+    ground_contact_confidence: float = 0.9
+    """Confiança quando a aeronave está no solo junto a outro aeroporto, sem confirmação."""

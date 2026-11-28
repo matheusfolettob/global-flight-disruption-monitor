@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # Janela, após o horário REAL do pouso, em que o alerta continua ativo.
     post_landing_window_minutes: int = 30
 
+    # Evento sem pouso informado é encerrado após este tempo sem dados do voo (D16).
+    stale_event_timeout_minutes: int = 180
+
     api_base_url: str = "http://localhost:8000"
 
 

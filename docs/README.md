@@ -14,7 +14,7 @@
 | 09 | AWS Deployment | Pendente |
 | 10 | Testing, Observability & Production Readiness | Pendente |
 
-Plano de implementação: [roadmap.md](roadmap.md).
+Plano de implementação: [roadmap.md](roadmap.md). Decisões do Matheus: [decisoes.md](decisoes.md).
 
 Simulador de provedor e cenários de teste: [simulador.md](simulador.md).
 

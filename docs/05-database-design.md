@@ -78,7 +78,10 @@ erDiagram
   trajetória), medem se o provedor avisa durante o voo ou só depois do pouso.
 - **Pouso:** o estado `landed` exige `actual_landing_airport_id` e `actual_landing_at`.
   `actual_landing_source` diz se o pouso foi informado pelo provedor (`observed`) ou
-  inferido pela trajetória (`inferred`); migração `0002`.
+  inferido pela trajetória (`inferred`); migração `0002`. Pela decisão D15, hoje só o provedor
+  define o pouso.
+- **Sem pouso informado:** `closure_reason = 'no_landing_reported'` encerra o evento 3 h após o
+  último dado (D16; migração `0002`).
 - **Encerramento:** `alerts.closes_at = actual_landing_at + 30 min`
   (`POST_LANDING_WINDOW_MINUTES`), calculado sobre o horário real do pouso, mesmo que a
   informação chegue atrasada.

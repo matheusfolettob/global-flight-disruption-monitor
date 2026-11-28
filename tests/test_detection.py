@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.detection.engine import evaluate
+from app.detection.engine import evaluate, expire_stale
 from app.domain.enums import ClosureReason, EventState, EventType, ValueSource
 from app.domain.models import FlightEvent
 from app.providers.simulator.airports import AIRPORTS
@@ -120,27 +120,49 @@ def test_candidate_change_ends_at_cnf():
 def test_late_confirmation_detected_by_trajectory_and_closes_on_real_landing():
     steps = run(LATE_CONFIRMATION)
     landing_t = LATE_CONFIRMATION.expected["landing_t_min"]
+    signal_t = LATE_CONFIRMATION.expected["provider_signal_t_min"]
 
     possible = first(steps, lambda e: e.state == EventState.POSSIBLE)
     assert possible is not None and possible.t < landing_t
     assert possible.event.candidate_airport_icao == "SBKP"
     assert possible.event.candidate_airport_source == ValueSource.INFERRED
 
-    landed = first(steps, lambda e: e.state == EventState.LANDED)
-    assert landed.t <= landing_t + 1
-    assert landed.event.actual_landing_at == at(landing_t)
-    assert landed.event.actual_landing_source == ValueSource.INFERRED
+    # D15: no solo em VCP, mas sem pouso informado, continua 'possible' e sem horário de pouso.
+    on_ground = next(s for s in steps if s.t == landing_t + 5)
+    assert on_ground.event.state == EventState.POSSIBLE
+    assert on_ground.event.actual_landing_at is None
+    assert any(e.kind.value == "approach_to_airport" for e in on_ground.event.evidence)
+
+    # D9: o provedor confirma depois do pouso; o evento já entra como 'landed'.
+    at_signal = next(s for s in steps if s.t == signal_t)
+    assert at_signal.event.state == EventState.LANDED
+    assert at_signal.event.candidate_airport_source == ValueSource.OBSERVED
+    assert at_signal.event.confirmed_at == at(signal_t)
+    assert at_signal.event.actual_landing_at == at(landing_t)
+    assert at_signal.event.actual_landing_source == ValueSource.OBSERVED
+    assert at_signal.event.provider_signal_observed_at == at(signal_t)
 
     # Fecha em pouso real + 30, mesmo o provedor só confirmando em t=76.
     closed = first(steps, lambda e: e.state == EventState.CLOSED)
     assert closed.event.closed_at == at(landing_t + WINDOW)
     assert closed.event.closure_reason == ClosureReason.POST_LANDING_WINDOW_ELAPSED
 
-    # Ainda dentro da janela, o sinal tardio do provedor confirma e substitui o pouso inferido.
-    at_signal = next(s for s in steps if s.t == LATE_CONFIRMATION.expected["provider_signal_t_min"])
-    assert at_signal.event.candidate_airport_source == ValueSource.OBSERVED
-    assert at_signal.event.actual_landing_source == ValueSource.OBSERVED
-    assert at_signal.event.provider_signal_observed_at == at(at_signal.t)
+
+def test_landing_never_reported_closes_after_timeout():
+    """D16: sem pouso informado, encerra 3 h após o último dado."""
+    steps = run(LATE_CONFIRMATION)
+    possible = next(s for s in steps if s.t == 60).event
+    last_data = at(60)
+    assert not expire_stale(possible, last_data, at(60 + 179), 180).changed
+    result = expire_stale(possible, last_data, at(60 + 180), 180)
+    assert result.event.state == EventState.CLOSED
+    assert result.event.closure_reason == ClosureReason.NO_LANDING_REPORTED
+    assert result.event.closed_at == at(240)
+
+
+def test_expire_stale_ignores_landed_events():
+    landed = first(run(DIVERSION), lambda e: e.state == EventState.LANDED).event
+    assert not expire_stale(landed, at(50), at(500), 180).changed
 
 
 @pytest.mark.parametrize(
