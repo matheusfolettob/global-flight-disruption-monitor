@@ -16,17 +16,26 @@ _cache: dict[str, tuple[float, int | None]] = {}
 
 
 def fr24_credits_24h(settings: Settings) -> int | None:
+    return _credits(settings, "24h")
+
+
+def fr24_credits_month(settings: Settings) -> int | None:
+    """Last 30 days: FR24 /api/usage has no billing-month period."""
+    return _credits(settings, "30d")
+
+
+def _credits(settings: Settings, period: str) -> int | None:
     if settings.provider != "flightradar24" or not settings.fr24_api_token:
         return None
-    cached = _cache.get("credits")
+    cached = _cache.get(period)
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
         return cached[1]
     from app.providers.fr24.client import FR24Client
 
     try:
-        value = FR24Client(settings.fr24_api_token.get_secret_value()).credits_used_24h()
+        value = FR24Client(settings.fr24_api_token.get_secret_value()).credits_used(period)
     except (ProviderError, Exception) as exc:  # the meter never breaks /summary
         logger.warning("FR24 credit meter failed: %s", exc)
         value = cached[1] if cached else None
-    _cache["credits"] = (time.monotonic(), value)
+    _cache[period] = (time.monotonic(), value)
     return value

@@ -185,7 +185,7 @@ def test_day_report_lists_diversions(monkeypatch, capsys):
 def test_summary_mode_finds_flights_and_follows_known_ones():
     calls = []
     provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"])
-    provider._last_live["39a0ffff"] = NOW.replace(hour=17)
+    provider._rows["39a0ffff"] = {**SUMMARY["39a0ffff"], "flight_ended": False}
     snapshots = {s.external_ref.external_id: s for s in provider.fetch_snapshots(NOW)}
     paths = [c.url.path for c in calls]
     assert paths == ["/api/usage", "/api/flight-summary/light", "/api/flight-summary/light"]
@@ -195,7 +195,7 @@ def test_summary_mode_finds_flights_and_follows_known_ones():
     assert snapshots["39a0b1c2"].position is None
     assert snapshots["39a0ffff"].actual_arrival_icao == "LERS"
     # The landed flight is no longer followed; the live one is.
-    assert set(provider._last_live) == {"39a0b1c2"}
+    assert set(provider._rows) == {"39a0b1c2"}
     # 1 credit per returned flight.
     assert provider.client.estimated_credits_24h() == 2
 
@@ -219,6 +219,20 @@ def test_credit_meter_only_with_fr24(monkeypatch):
     monkeypatch.setattr(credits, "_cache", {})  # fresh cache for this test
     import app.providers.fr24.client as client_mod
 
-    monkeypatch.setattr(client_mod.FR24Client, "credits_used_24h", lambda self: 1234)
+    monkeypatch.setattr(client_mod.FR24Client, "credits_used", lambda self, period: 1234)
     settings = Settings(_env_file=None, provider="flightradar24", fr24_api_token="x")
     assert credits.fr24_credits_24h(settings) == 1234
+    assert credits.fr24_credits_month(settings) == 1234
+
+
+def test_suspects_mode_only_rereads_flights_with_open_events():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"], follow="suspects")
+    provider._rows["39a0ffff"] = {**SUMMARY["39a0ffff"], "flight_ended": False}
+    snapshots = provider.fetch_snapshots(NOW)
+    # No follow-up call: the known flight is reused from the cache, at no cost.
+    assert [c.url.path for c in calls] == ["/api/usage", "/api/flight-summary/light"]
+    assert {s.external_ref.external_id for s in snapshots} == {"39a0b1c2", "39a0ffff"}
+    provider.watch = {"39a0ffff"}
+    provider.fetch_snapshots(NOW)
+    assert calls[-1].url.params["flight_ids"] == "39a0ffff"

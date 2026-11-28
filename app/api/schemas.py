@@ -34,6 +34,10 @@ class Summary(BaseModel):
     """FR24 credits spent in the last 24 h (FR24 /api/usage); None when FR24 is not in use."""
     fr24_credit_cap: int | None = None
     """Daily cap set in FR24_DAILY_CREDIT_CAP; collection pauses when it is reached."""
+    fr24_credits_month: int | None = None
+    """FR24 credits spent in the last 30 days (FR24 /api/usage?period=30d)."""
+    fr24_monthly_allowance: int | None = None
+    """Credits the FR24 plan gives per month (FR24_MONTHLY_ALLOWANCE)."""
 
 
 class AlertItem(BaseModel):

@@ -36,6 +36,9 @@ ON_GROUND_MAX_SPEED_KT = 50
 FIRST_DISCOVERY_WINDOW = timedelta(hours=4)
 """On the first cycle, look further back to pick up flights already in the air."""
 
+MAX_FLIGHT_AGE = timedelta(hours=8)
+"""A flight not reported as ended is dropped this long after it first appeared."""
+
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
@@ -90,6 +93,8 @@ class Flightradar24Provider(FlightDataProvider):
         collection: str = "summary",
         daily_credit_cap: int = 0,
         interval_minutes: int = 15,
+        follow: str = "all",
+        fetch_tracks: bool = True,
     ):
         self.client = client
         self.airlines = [a.strip().upper() for a in airlines if a.strip()]
@@ -98,6 +103,15 @@ class Flightradar24Provider(FlightDataProvider):
         self.interval = timedelta(minutes=interval_minutes)
         self.credits_24h: int | None = None
         """Last known credits spent in 24 h (shown in the logs and checked against the cap)."""
+        self.follow = follow
+        self.watch: set[str] = set()
+        """fr24_ids with an open event, set by the worker before each cycle."""
+        self.callsigns: dict[str, FlightKey] = {}
+        """Callsign (e.g. VLG24CL) -> flight, so OpenSky positions can be matched."""
+        self.fetch_tracks = fetch_tracks
+        self._rows: dict[str, dict] = {}
+        """Last summary row of each flight still being tracked (no credit to reuse)."""
+        self._first_seen: dict[str, datetime] = {}
         self._last_live: dict[str, datetime] = {}
         """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
         self._last_window_end: datetime | None = None
@@ -128,6 +142,7 @@ class Flightradar24Provider(FlightDataProvider):
             )
 
     def _from_summaries(self, now: datetime) -> list[FlightSnapshot]:
+        # The time filter uses first_seen: each flight shows up once, when it first appears.
         start = self._last_window_end or now - FIRST_DISCOVERY_WINDOW
         start = min(start, now - self.interval) - timedelta(minutes=5)
         found = self.client.summary_light(
@@ -138,26 +153,28 @@ class Flightradar24Provider(FlightDataProvider):
             }
         )
         self._last_window_end = now
-        rows = {r["fr24_id"]: r for r in found if r.get("fr24_id")}
-        follow = [
-            fid
-            for fid, seen in self._last_live.items()
-            if fid not in rows and now - seen <= FOLLOW_AFTER_LIVE
-        ]
+        fresh = {r["fr24_id"]: r for r in found if r.get("fr24_id")}
+        for fid in fresh:
+            self._first_seen.setdefault(fid, now)
+        # Flights to read again: all known flights ("all"), or only the ones with an open
+        # event ("suspects", used together with OpenSky positions).
+        known = [fid for fid in self._rows if fid not in fresh]
+        follow = known if self.follow == "all" else [f for f in known if f in self.watch]
         if follow:
-            rows.update({r["fr24_id"]: r for r in self.client.summary_light_by_ids(follow)})
+            fresh.update({r["fr24_id"]: r for r in self.client.summary_light_by_ids(follow)})
+        self._rows.update(fresh)
+
         snapshots = []
-        for fid, row in rows.items():
-            if row.get("flight_ended"):
-                self._last_live.pop(fid, None)
-            else:
-                self._last_live[fid] = now
+        for fid, row in list(self._rows.items()):
             snapshot = self._snapshot(fid, None, row, now)
             if snapshot is not None:
                 snapshots.append(snapshot)
-        self._last_live = {
-            fid: seen for fid, seen in self._last_live.items() if now - seen <= FOLLOW_AFTER_LIVE
-        }
+                callsign = (row.get("callsign") or "").strip().upper()
+                if callsign:
+                    self.callsigns[callsign] = snapshot.key
+            if row.get("flight_ended") or now - self._first_seen.get(fid, now) > MAX_FLIGHT_AGE:
+                self._rows.pop(fid, None)
+                self._first_seen.pop(fid, None)
         return snapshots
 
     def _from_positions(self, now: datetime) -> list[FlightSnapshot]:
@@ -182,6 +199,8 @@ class Flightradar24Provider(FlightDataProvider):
         return snapshots
 
     def fetch_track(self, external_id: str, now: datetime) -> list[FlightPosition]:
+        if not self.fetch_tracks:
+            return []  # positions come from OpenSky; a FR24 track would cost 40 credits
         points = self.client.flight_track(external_id)
         return [p for p in (position_from(row) for row in points) if p and p.observed_at <= now]
 

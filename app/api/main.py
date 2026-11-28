@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app import __version__
-from app.api.credits import fr24_credits_24h
+from app.api.credits import fr24_credits_24h, fr24_credits_month
 from app.api.schemas import AlertDetail, AlertItem, LiveFlight, PositionOut, Summary
 from app.core.config import get_settings
 from app.core.logging import setup_logging
@@ -42,6 +42,8 @@ def summary(session: SessionDep) -> Summary:
     if settings.provider == "flightradar24":
         result.fr24_credits_24h = fr24_credits_24h(settings)
         result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
+        result.fr24_credits_month = fr24_credits_month(settings)
+        result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
     return result
 
 

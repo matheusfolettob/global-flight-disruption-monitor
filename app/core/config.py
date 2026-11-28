@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     fr24_collection: Literal["summary", "positions"] = "summary"
     # Pause FR24 collection once the last 24 h spent this many credits (0 = no cap).
     fr24_daily_credit_cap: int = 15000
+    # Credits in the FR24 plan per month (Explorer account shows 60,000), for the dashboard meter.
+    fr24_monthly_allowance: int = 60000
     aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o

@@ -72,7 +72,11 @@ class FR24Client:
 
     def credits_used_24h(self) -> int:
         """Credits spent in the last 24 h according to FR24 (/api/usage)."""
-        return sum(int(r.get("credits", 0)) for r in self.usage("24h"))
+        return self.credits_used("24h")
+
+    def credits_used(self, period: str) -> int:
+        """Credits spent in the period (24h, 7d, 30d, 1y) according to FR24 (/api/usage)."""
+        return sum(int(r.get("credits", 0)) for r in self.usage(period))
 
     def _get(self, path: str, params: dict) -> list[dict]:
         url = f"{self.prefix}{path}"
