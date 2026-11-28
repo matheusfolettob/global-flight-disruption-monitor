@@ -65,6 +65,8 @@ flowchart TD
     E --> F[Motor de detecção]
 ```
 
+**Situação:** feito. Para carregar os aeroportos: `python scripts/load_airports.py`.
+
 **Entrega:** `scripts/load_airports` (sem chave, arquivo público) e os 7 cenários com rotas da
 Vueling, como Barcelona → Paris, Madri → Palma e Barcelona → Londres.
 

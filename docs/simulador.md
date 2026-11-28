@@ -25,13 +25,16 @@ devolvem os mesmos dados.
 
 | Cenário | Voo | O que acontece | Resultado esperado |
 | --- | --- | --- | --- |
-| `rota_normal` | SIM100 GRU → SDU | Voo sem anormalidade | Nenhum evento |
-| `espera_e_retoma` | SIM200 GRU → SDU | 3 voltas de espera perto do Rio e pouso no destino | Nenhum evento (espera isolada não é diversão) |
-| `desvio_para_alternado` | SIM300 CGH → SDU | Aproxima do Rio e desvia para GIG; provedor sinaliza em t=44, ainda no ar | Diversão para SBGL |
-| `retorno_a_origem` | SIM400 GRU → POA | Volta para GRU após ~20 min | Retorno à origem |
-| `troca_de_alternado` | SIM500 BSB → SDU | Afasta-se do Rio rumo a Viracopos e depois muda para Confins | Diversão para SBCF; candidato inferido muda de SBKP para SBCF |
-| `confirmacao_tardia` | SIM600 FLN → GRU | Desvia para VCP; provedor só marca a diversão 20 min após o pouso | Diversão para SBKP; alerta fecha em pouso real + 30 min |
-| `parada_e_segue` | SIM700 FLN → GRU | Pousa em VCP, fica 24 min no solo e segue para GRU; provedor nunca marca diversão | Confirmada em VCP e descartada ao pousar em GRU (Q7) |
+| `rota_normal` | VLG9100 MAD → BCN | Voo sem anormalidade | Nenhum evento |
+| `espera_e_retoma` | VLG9200 MAD → BCN | 3 voltas de espera perto de Barcelona e pouso no destino | Nenhum evento (espera isolada não é diversão) |
+| `desvio_para_alternado` | VLG9300 MAD → BCN | Aproxima de Barcelona e desvia para Girona; provedor sinaliza em t=44, ainda no ar | Diversão para LEGE |
+| `retorno_a_origem` | VLG9400 BCN → AGP | Volta para Barcelona após ~20 min | Retorno à origem |
+| `troca_de_alternado` | VLG9500 MAD → BCN | Afasta-se de Barcelona rumo a Zaragoza e depois segue para Bilbao | Diversão para LEBB; candidato inferido muda de LEZG para LEBB |
+| `confirmacao_tardia` | VLG9600 ALC → BCN | Desvia para Reus; provedor só marca a diversão 20 min após o pouso | Diversão para LERS; alerta fecha em pouso real + 30 min |
+| `parada_e_segue` | VLG9700 ALC → BCN | Pousa em Reus, fica 24 min no solo e segue para Barcelona; provedor nunca marca diversão | Confirmada em Reus e descartada ao pousar em Barcelona (Q7) |
+
+Os voos são fictícios da Vueling (código ICAO `VLG`), numa malha em torno de Barcelona, e as
+trajetórias foram inventadas (Q23).
 
 O campo `expected` de cada cenário guarda esse resultado e é usado pelos testes do motor de
 detecção (`tests/test_detection.py`).
