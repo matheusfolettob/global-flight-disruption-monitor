@@ -3,6 +3,7 @@
 from datetime import datetime
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,8 +15,15 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://gfdm:gfdm@localhost:5432/gfdm"
 
-    # Provedor de dados ativo. Enquanto nenhum fornecedor for escolhido, usa-se o simulador.
+    # Provedor de dados ativo: simulator agora; flightradar24 quando o adapter existir (D1).
     provider: str = "simulator"
+
+    # Companhias monitoradas, códigos ICAO separados por vírgula (Q4, Q5: Vueling primeiro).
+    monitored_airlines: str = "VLG"
+
+    # Chaves dos provedores reais (D1). Ficam só no .env, nunca no Git.
+    fr24_api_token: SecretStr | None = None
+    aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
     # worker sobe (os cenários acontecem "ao vivo" a partir daí).
