@@ -18,7 +18,8 @@ integração real com provedor. Cada etapa vira um ou mais pull requests pequeno
    encerramento 30 min após o horário real do pouso, recuperação após reinício.
 6. **API** — `/flights`, `/flights/{id}`, `/flights/{id}/events`, `/alerts`, `/alerts/{id}`, `/history`.
 7. **Dashboard** — alertas ativos, detalhe com trajetória e linha do tempo, histórico.
-8. **Provedor real** — somente após escolher o fornecedor e validar suas capacidades.
+8. **Provedor real** — primeiro o adapter do Flightradar24 Explorer (fonte principal), depois o
+   do AeroAPI Personal (conferência), conforme D1. Wingbits fica para depois.
 9. **AWS** — implantação (Documento 09).
 
 ## Decisões em aberto

@@ -41,8 +41,8 @@ registre a data.
 
 | # | Decisão | Escolha | Situação |
 | --- | --- | --- | --- |
-| D1 | Fornecedor de dados | Inclinação para Flightradar24; precisa de mais informação | Aberta |
-| D2 | Testar o plano gratuito do AeroAPI antes de assinar | Sim, 1 a 2 semanas no plano Personal; precisa de mais informação | Aberta |
+| D1 | Fornecedor de dados | Flightradar24 Explorer (US$ 9/mês) como fonte principal; AeroAPI Personal para conferência; Wingbits depois | Decidida (28/11) |
+| D2 | Testar o plano gratuito do AeroAPI antes de assinar | AeroAPI Personal entra como conferência do Flightradar24; contas criadas quando o simulador estiver pronto (Q2) | Decidida (28/11) |
 | D18 | Identificação de voos com codeshare | Rever quando houver dados reais | Adiada |
 | D19 | Retenção de dados | Guardar tudo por enquanto | Decidida |
 | D20 | Cadastro de aeroportos | OurAirports | Decidida |
@@ -82,5 +82,5 @@ e no Documento Mestre. As que mudam o código, por enquanto:
 - **Q9:** alternado candidato só entre aeroportos grandes e médios do OurAirports (vale para a
   carga de aeroportos, D20).
 - **Q18:** o painel mostra "atualizado há X min" e destaca acima de 30 min.
-- **Q1 e Q3:** provedor e teto de gasto continuam em aberto (Matheus está avaliando a antena
-  Wingbits).
+- **Q1:** Flightradar24 Explorer como fonte principal e AeroAPI Personal como conferência
+  (ver D1). A antena Wingbits fica para depois. **Q3:** teto de gasto ainda não é necessário.
