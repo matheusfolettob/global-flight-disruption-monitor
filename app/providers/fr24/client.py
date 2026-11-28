@@ -80,6 +80,23 @@ class FR24Client:
             rows.extend(self._get("/flight-summary/full", {"flight_ids": ",".join(chunk)}))
         return rows
 
+    def summary_light(self, params: dict) -> list[dict]:
+        """Flight summary light: 1 credit per live flight, 2 per flight up to 30 days old."""
+        return self._get("/flight-summary/light", params)
+
+    def summary_count(self, params: dict) -> int:
+        """How many flights a summary query would return (15% of the full cost, min 1)."""
+        url = f"{self.prefix}/flight-summary/count"
+        self.calls += 1
+        response = self._http.get(url, params=params, headers=self._headers)
+        if response.status_code >= 400:
+            raise ProviderError(f"FR24 {url}: erro {response.status_code}: {response.text[:300]}")
+        return int(response.json().get("record_count", 0))
+
+    def usage(self, period: str = "24h") -> list[dict]:
+        """Credits spent per endpoint in the period (24h, 7d, 30d, 1y)."""
+        return self._get("/usage", {"period": period})
+
     def flight_track(self, fr24_id: str) -> list[dict]:
         data = self._get("/flight-tracks", {"flight_id": fr24_id})
         return (data[0].get("tracks") or []) if data else []

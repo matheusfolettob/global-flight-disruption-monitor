@@ -131,3 +131,39 @@ def test_flight_number_from_flight_or_callsign():
     assert flight_number({"flight": "VY1234"}, "VLG") == "1234"
     assert flight_number({"flight": None, "callsign": "VLG24CL"}, "VLG") == "24CL"
     assert flight_number({"flight": None, "callsign": "IBE123"}, "VLG") is None
+
+
+def test_day_report_lists_diversions(monkeypatch, capsys):
+    from datetime import date, timedelta
+
+    from app.providers.fr24 import day_report
+
+    rows = [
+        {"fr24_id": "a", "flight": "VY1000", "orig_icao": "LEMD", "dest_icao": "LEBL",
+         "dest_icao_actual": "LEGE", "flight_ended": True},
+        {"fr24_id": "b", "flight": "VY1001", "orig_icao": "LEMD", "dest_icao": "LEBL",
+         "dest_icao_actual": "LEBL", "flight_ended": True},
+    ]  # fmt: skip
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/count"):
+            first = "T00:00:00" in request.url.params["flight_datetime_from"]
+            return httpx.Response(200, json={"record_count": 2 if first else 0})
+        if request.url.path.endswith("/usage"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": rows})
+
+    http = httpx.Client(base_url="https://fr24.test", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(day_report, "FR24Client", lambda token: FR24Client(token, http=http))
+    monkeypatch.setattr(day_report, "_iata", lambda icao: {"LEGE": "GRO"}.get(icao, icao))
+    monkeypatch.setenv("FR24_API_TOKEN", "x")
+    day_report.get_settings.cache_clear()
+    yesterday = (date.today() - timedelta(1)).isoformat()
+    assert day_report.main(["--date", yesterday, "--to", "BCN", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "Flights found: 2. Estimated cost: about 15 credits." in out
+    assert "Diversions: 1." in out and "landed at GRO" in out
+    assert seen.count("/api/flight-summary/light") == 1
+    day_report.get_settings.cache_clear()

@@ -46,7 +46,6 @@ class Settings(BaseSettings):
     stale_event_timeout_minutes: int = 180
 
 
-
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

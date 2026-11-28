@@ -64,6 +64,18 @@ and result of the last cycle.
    positions call and fetches summaries in batches of 15 flights; the full track is only
    requested when a diversion is suspected (at most 20 per cycle).
 
+### One day of real operation (test)
+
+To look for real diversions in a past day (last 30 days) without storing anything:
+
+```
+docker compose run --rm worker python -m app.providers.fr24.day_report --date 2026-11-27 --to BCN
+```
+
+It first shows how many flights match and the estimated cost (2 credits per flight; about
+1,400 for a full Vueling day, fewer with `--to`), asks before spending, and then lists the
+flights whose actual destination differs from the planned one, plus the credits spent.
+
 The `.env` never goes to GitHub. `AEROAPI_KEY` is for package 6 (cross-check).
 
 ## If something goes wrong
