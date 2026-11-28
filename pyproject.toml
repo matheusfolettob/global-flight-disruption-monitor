@@ -39,3 +39,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Migrações geradas pelo Alembic: linhas longas de SQL são aceitáveis.
+"migrations/versions/*" = ["E501"]

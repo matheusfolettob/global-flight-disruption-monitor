@@ -74,10 +74,18 @@ pip install -e ".[dev]"
 uvicorn app.api.main:app --reload
 ```
 
+### Banco e migrações
+
+```bash
+alembic upgrade head   # usa DATABASE_URL
+```
+
+No Docker Compose, a API aplica as migrações ao subir.
+
 ### Testes e lint
 
 ```bash
-pytest
+pytest                                   # testes de banco rodam se TEST_DATABASE_URL estiver definido
 ruff check . && ruff format --check .
 ```
 

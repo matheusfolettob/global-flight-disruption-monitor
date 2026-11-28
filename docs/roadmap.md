@@ -4,10 +4,10 @@ Ordem definida no arquivo mestre: contratos internos, simulador e testes antes d
 integração real com provedor. Cada etapa vira um ou mais pull requests pequenos.
 
 1. **Esqueleto do repositório** — estrutura de pastas, configuração, Docker Compose
-   (api, worker, dashboard, db), CI com lint e testes, `/health`. *(este PR)*
+   (api, worker, dashboard, db), CI com lint e testes, `/health`. *(feito)*
 2. **Modelo canônico e schema** — entidades Pydantic (Flight, FlightSnapshot, FlightPosition,
    Airport, FlightEvent, Alert, Provider, IngestionRun), modelos SQLAlchemy e primeira
-   migração Alembic (Documento 05).
+   migração Alembic ([Documento 05](05-database-design.md)). *(versão inicial feita)*
 3. **Adapter simulador** — interface de provedor e simulador com trajetórias de teste:
    rota normal, espera/circuito, aproximação a alternado, retorno à origem e troca de
    aeroporto candidato.

@@ -7,7 +7,7 @@
 | 02 | Requisitos funcionais e não funcionais | Consolidado no arquivo mestre |
 | 03 | Regras de negócio e detecção de eventos | Consolidado; formalização detalhada pendente |
 | 04 | Arquitetura e desenho técnico | Consolidado no arquivo mestre |
-| 05 | Database Design & Data Modeling | Próximo |
+| 05 | [Database Design & Data Modeling](05-database-design.md) | Versão inicial implementada |
 | 06 | Data Engineering & Pipelines | Pendente |
 | 07 | Dashboard & Product Interface | Pendente |
 | 08 | Docker & Local Infrastructure | Pendente |
