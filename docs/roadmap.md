@@ -1,0 +1,28 @@
+# Roadmap de implementação
+
+Ordem definida no arquivo mestre: contratos internos, simulador e testes antes de qualquer
+integração real com provedor. Cada etapa vira um ou mais pull requests pequenos.
+
+1. **Esqueleto do repositório** — estrutura de pastas, configuração, Docker Compose
+   (api, worker, dashboard, db), CI com lint e testes, `/health`. *(feito)*
+2. **Modelo canônico e schema** — entidades Pydantic (Flight, FlightSnapshot, FlightPosition,
+   Airport, FlightEvent, Alert, Provider, IngestionRun), modelos SQLAlchemy e primeira
+   migração Alembic ([Documento 05](05-database-design.md)). *(versão inicial feita)*
+3. **Adapter simulador** — interface de provedor e simulador com trajetórias de teste:
+   rota normal, espera/circuito, aproximação a alternado, retorno à origem e troca de
+   aeroporto candidato.
+4. **Motor de detecção** — regras de diversão possível/confirmada com evidências e confiança;
+   thresholds configuráveis (os valores finais dependem de dados reais).
+5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
+   encerramento 30 min após o horário real do pouso, recuperação após reinício.
+6. **API** — `/flights`, `/flights/{id}`, `/flights/{id}/events`, `/alerts`, `/alerts/{id}`, `/history`.
+7. **Dashboard** — alertas ativos, detalhe com trajetória e linha do tempo, histórico.
+8. **Provedor real** — somente após escolher o fornecedor e validar suas capacidades.
+9. **AWS** — implantação (Documento 09).
+
+## Decisões em aberto
+
+Fornecedor de dados, disponibilidade de plano de voo/alternados, status explícito de diversão,
+thresholds de detecção, universo de voos monitorados, validade dos 15 min no contrato,
+retenção, fonte do horário real de pouso, chave de identidade/codeshare e metas de SLA.
+Não codificar nenhuma suposição sobre esses pontos como fato.

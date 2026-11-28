@@ -1,0 +1,19 @@
+# Documentação
+
+| # | Documento | Situação |
+| --- | --- | --- |
+| — | [Arquivo mestre do projeto](referencias/arquivo-do-projeto.html) (abra no navegador) | Versão consolidada de 28/11/2026 |
+| 01 | Project Charter | Consolidado no arquivo mestre |
+| 02 | Requisitos funcionais e não funcionais | Consolidado no arquivo mestre |
+| 03 | Regras de negócio e detecção de eventos | Consolidado; formalização detalhada pendente |
+| 04 | Arquitetura e desenho técnico | Consolidado no arquivo mestre |
+| 05 | [Database Design & Data Modeling](05-database-design.md) | Versão inicial implementada |
+| 06 | Data Engineering & Pipelines | Pendente |
+| 07 | Dashboard & Product Interface | Pendente |
+| 08 | Docker & Local Infrastructure | Pendente |
+| 09 | AWS Deployment | Pendente |
+| 10 | Testing, Observability & Production Readiness | Pendente |
+
+Plano de implementação: [roadmap.md](roadmap.md).
+
+Ao alterar uma decisão arquitetural, atualize a documentação no mesmo pull request.
