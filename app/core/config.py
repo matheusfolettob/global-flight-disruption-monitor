@@ -45,7 +45,6 @@ class Settings(BaseSettings):
     # Evento sem pouso informado é encerrado após este tempo sem dados do voo (D16).
     stale_event_timeout_minutes: int = 180
 
-    api_base_url: str = "http://localhost:8000"
 
 
 @lru_cache

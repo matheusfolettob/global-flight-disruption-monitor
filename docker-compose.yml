@@ -41,14 +41,5 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  dashboard:
-    build: .
-    env_file: .env
-    command: streamlit run app/dashboard/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
-    ports:
-      - "8501:8501"
-    depends_on:
-      - api
-
 volumes:
   pgdata:
