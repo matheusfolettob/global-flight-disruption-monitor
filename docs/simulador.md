@@ -18,7 +18,8 @@ Separar as duas coisas permite simular o risco crítico do arquivo mestre: um pr
 confirma a diversão depois do pouso.
 
 Todos os horários são relativos a uma âncora (`SIMULATOR_ANCHOR`, ou o horário em que o
-worker sobe). O simulador é determinístico: a mesma âncora e o mesmo instante sempre
+worker sobe). `SIMULATOR_HEAD_START_MINUTES` recua a âncora para os cenários começarem já em
+andamento (modo demo, ver [como rodar localmente](rodar-localmente.md)). O simulador é determinístico: a mesma âncora e o mesmo instante sempre
 devolvem os mesmos dados.
 
 ## Cenários

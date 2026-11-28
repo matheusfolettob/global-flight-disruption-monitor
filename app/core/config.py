@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
     # worker sobe (os cenários acontecem "ao vivo" a partir daí).
     simulator_anchor: datetime | None = None
+    # Modo demo: os cenários começam já com N minutos de voo (0 = começam ao subir o worker).
+    simulator_head_start_minutes: int = 0
 
     # Frequência inicial de ingestão definida na especificação.
     polling_interval_minutes: int = 15
