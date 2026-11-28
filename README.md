@@ -24,7 +24,7 @@ Full details in [`docs/`](docs/README.md). Decisions made so far: [`docs/decisio
 | Layer | Technology |
 | --- | --- |
 | Backend/API | Python 3.12 + FastAPI |
-| Interface | Streamlit |
+| Interface | Static HTML/JS served by FastAPI |
 | Database | PostgreSQL + SQLAlchemy + Alembic |
 | Validation | Pydantic |
 | HTTP | HTTPX |
@@ -47,7 +47,7 @@ app/
 ├── detection/     # diversion rules and inference
 ├── alerts/        # alert lifecycle and idempotency
 ├── repositories/  # persistence
-└── dashboard/     # Streamlit interface
+└── web/           # dashboard (HTML, CSS, JS)
 migrations/        # Alembic
 tests/             # Pytest
 docs/              # project documentation
@@ -65,7 +65,7 @@ scripts/start.sh   # starts the database, worker, API and dashboard
 scripts/stop.sh    # stops everything; data is kept
 ```
 
-- Dashboard: http://localhost:8501
+- Dashboard: http://localhost:8000
 - API: http://localhost:8000/health (interactive docs at `/docs`)
 
 Step by step in [docs/running-locally.md](docs/running-locally.md).

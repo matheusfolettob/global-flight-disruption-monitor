@@ -11,7 +11,7 @@ flowchart LR
     D --> E[migrate: migrations + OurAirports<br/>airports the first time]
     E --> F[worker: cycle every 15 min]
     E --> G[API]
-    G --> H[Dashboard at localhost:8501]
+    G --> H[Dashboard at localhost:8000]
     I[scripts/stop.sh] --> J[Stops everything; data is kept]
 ```
 
@@ -21,7 +21,7 @@ flowchart LR
    Macs and open the app.
 2. In the project folder, run `scripts/start.sh`. The first start downloads the images and the
    airport list and takes a few minutes.
-3. Open the dashboard at http://localhost:8501.
+3. Open the dashboard at http://localhost:8000.
 
 The `.env` is created automatically the first time, with `PROVIDER=simulator`. While that
 holds, the flights are the simulator's fictional Vueling scenarios.

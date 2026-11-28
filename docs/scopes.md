@@ -77,7 +77,7 @@ while Matheus wants it to. Gaps while the Mac is off are accepted (Q14).
 flowchart LR
     A[scripts/start.sh] --> B[Docker Compose:<br/>database, worker, API, dashboard]
     B --> C[Database migrations]
-    C --> D[Dashboard at localhost:8501]
+    C --> D[Dashboard at localhost:8000]
     E[scripts/stop.sh] --> F[Stops everything; data is kept]
 ```
 
