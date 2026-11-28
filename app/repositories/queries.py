@@ -14,6 +14,7 @@ from app.api.schemas import (
     AlertDetail,
     AlertItem,
     EvidenceOut,
+    LiveFlight,
     PositionOut,
     StateChangeOut,
     Summary,
@@ -89,6 +90,8 @@ def _position(p: m.FlightPosition) -> PositionOut:
         longitude=p.longitude,
         altitude_ft=p.altitude_ft,
         on_ground=p.on_ground,
+        ground_speed_kt=p.ground_speed_kt,
+        heading_deg=p.heading_deg,
     )
 
 
@@ -191,3 +194,63 @@ def get_alert(session: Session, alert_id: uuid.UUID) -> AlertDetail | None:
             for e in sorted(event.evidence, key=lambda e: e.observed_at)
         ],
     )
+
+
+def live_flights(session: Session, max_age_minutes: int = 45) -> list[LiveFlight]:
+    """Latest position of every airborne flight.
+
+    "Recent" is measured from the newest position in the database, not the wall clock, so the
+    map doesn't go empty after the monitor was switched off. Flights on the ground are left out.
+    """
+    newest = session.scalar(select(func.max(m.FlightPosition.observed_at)))
+    if newest is None:
+        return []
+    cutoff = newest - timedelta(minutes=max_age_minutes)
+    newest_first = func.row_number().over(
+        partition_by=m.FlightPosition.flight_id, order_by=m.FlightPosition.observed_at.desc()
+    )
+    ranked = (
+        select(m.FlightPosition, newest_first.label("rank"))
+        .where(m.FlightPosition.observed_at >= cutoff)
+        .subquery()
+    )
+    pos = aliased(m.FlightPosition, ranked)
+    origin = aliased(m.Airport)
+    planned = aliased(m.Airport)
+    active = (
+        select(m.FlightEvent.flight_id, m.Alert.id.label("alert_id"), m.FlightEvent.state)
+        .join(m.Alert, m.Alert.event_id == m.FlightEvent.id)
+        .where(m.Alert.status == AlertStatus.ACTIVE)
+        .subquery()
+    )
+    rows = session.execute(
+        select(m.Flight, pos, origin, planned, active.c.alert_id, active.c.state)
+        .join(pos, pos.flight_id == m.Flight.id)
+        .join(origin, m.Flight.origin_airport_id == origin.id)
+        .outerjoin(planned, m.Flight.planned_destination_airport_id == planned.id)
+        .outerjoin(active, active.c.flight_id == m.Flight.id)
+        .where(ranked.c.rank == 1, pos.on_ground.is_not(True))
+        .order_by(m.Flight.airline_code, m.Flight.flight_number)
+    )
+    return [
+        LiveFlight(
+            flight_id=flight.id,
+            airline_code=flight.airline_code,
+            flight_number=flight.flight_number,
+            origin=_airport(o),
+            planned_destination=_airport(d),
+            position=_position(p),
+            alert_id=alert_id,
+            alert_state=state.value if state else None,
+        )
+        for flight, p, o, d, alert_id, state in rows
+    ]
+
+
+def flight_track(session: Session, flight_id: uuid.UUID) -> list[PositionOut]:
+    positions = session.scalars(
+        select(m.FlightPosition)
+        .where(m.FlightPosition.flight_id == flight_id)
+        .order_by(m.FlightPosition.observed_at)
+    ).all()
+    return [_position(p) for p in positions]
