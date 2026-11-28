@@ -259,3 +259,4 @@ tbody tr:hover td { background: var(--panel-2); }
 .mact button { font: 600 13px var(--body); padding: 9px 16px; border-radius: 8px; cursor: pointer; border: 1px solid var(--line-2); background: transparent; color: var(--fg); }
 .mact .primary { background: var(--accent); border-color: var(--accent); color: #06121F; }
 .mact .primary:disabled { opacity: .45; cursor: default; }
+.kpi .month.why { max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--possible); }

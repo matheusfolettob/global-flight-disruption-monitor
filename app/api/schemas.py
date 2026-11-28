@@ -31,13 +31,15 @@ class Summary(BaseModel):
     last_cycle_at: datetime | None
     last_cycle_status: str | None
     fr24_credits_24h: int | None = None
-    """FR24 credits spent in the last 24 h (FR24 /api/usage); None when FR24 is not in use."""
+    """FR24 credits spent in the last 24 h (FR24 /api/usage), with any collection method; None without a token or if the call failed."""
     fr24_credit_cap: int | None = None
     """Daily cap set in FR24_DAILY_CREDIT_CAP; collection pauses when it is reached."""
     fr24_credits_month: int | None = None
     """FR24 credits spent in the last 30 days (FR24 /api/usage?period=30d)."""
     fr24_monthly_allowance: int | None = None
     """Credits the FR24 plan gives per month (FR24_MONTHLY_ALLOWANCE)."""
+    fr24_credits_note: str | None = None
+    """Why the FR24 meter has no number (no token, usage call failed); None when it has one."""
     collection_method: str | None = None
     """Collection method the next cycle uses: fr24, hybrid or simulator."""
     opensky_credits_remaining: int | None = None

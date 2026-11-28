@@ -103,7 +103,10 @@ function renderTop() {
 
 // FR24 credits spent in the last 24 h against the daily cap (only when FR24 is the provider).
 function credits(s) {
-  if (s.fr24_credits_24h == null) return "";
+  // Older APIs only send the numbers with FR24 active; newer ones send a note when there is no number.
+  if (s.fr24_credits_24h == null && !s.fr24_credits_note) return "";
+  if (s.fr24_credits_24h == null)
+    return `<div class="kpi credits" title="${esc(s.fr24_credits_note)}"><label>FR24 credits 24h</label><b>—${s.fr24_credit_cap ? `<em>/ ${nf.format(s.fr24_credit_cap)}</em>` : ""}</b><small class="month why">${esc(s.fr24_credits_note)}</small></div>`;
   const used = s.fr24_credits_24h, cap = s.fr24_credit_cap;
   const pct = cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
   const level = pct == null ? "" : pct >= 100 ? "full" : pct >= 80 ? "high" : "";
