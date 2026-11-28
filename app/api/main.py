@@ -49,7 +49,7 @@ def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
     result = queries.summary(session)
-    if settings.provider == "flightradar24":
+    if runtime.fr24_configured(settings):
         result.fr24_credits_24h = fr24_credits_24h(settings)
         result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
         result.fr24_credits_month = fr24_credits_month(settings)
@@ -65,34 +65,36 @@ def summary(session: SessionDep) -> Summary:
 
 
 def _method_options(settings) -> list[CollectionMethodOption]:
-    every = settings.polling_interval_minutes
+    every = settings.fr24_interval_minutes
+    per_day = 24 * 60 // every
     options = [
         (
             runtime.FR24,
             "Flightradar24 only",
-            f"Every {every} min, Flightradar24 flight summary for every Vueling flight in the air. "
-            "Positions only at each cycle, so the map moves every few minutes.",
-            f"About 2 FR24 credits per flight in the air every {every} min "
-            f"(about 10,000/day with all Vueling); daily cap {settings.fr24_daily_credit_cap}.",
+            f"Every {every} min, Flightradar24 flight summary for every Vueling flight in the "
+            "air. Positions only at each cycle, so planes move on the map every "
+            f"{every} min.",
+            f"About 1 FR24 credit per flight in the air every {every} min: about "
+            f"{100 * per_day:,} a day with 100 Vueling flights in the air. Collection pauses "
+            f"at the daily cap of {settings.fr24_daily_credit_cap:,}.",
         ),
         (
             runtime.HYBRID,
             "Flightradar24 + OpenSky",
             f"OpenSky positions every {settings.opensky_interval_minutes} min for the map and "
-            "trajectory detection; Flightradar24 finds each flight once and then reads only "
-            "suspicious flights.",
-            "About 1,000 FR24 credits/day plus about 2,900 of the 4,000 free OpenSky credits/day.",
+            f"trajectory detection. Every {every} min, Flightradar24 finds new flights once "
+            "and then reads only suspicious flights.",
+            "About 1,000 FR24 credits a day plus about 2,900 of the 4,000 free OpenSky "
+            "credits a day.",
+        ),
+        (
+            runtime.SIMULATOR,
+            "Simulator",
+            f"Simulated flights and diversions every {settings.polling_interval_minutes} min, "
+            "no real data.",
+            "No credits.",
         ),
     ]
-    if settings.provider == "simulator":
-        options.append(
-            (
-                runtime.SIMULATOR,
-                "Simulator",
-                "Simulated flights and diversions, no real data.",
-                "No credits.",
-            )
-        )
     out = []
     for method_id, label, description, note in options:
         reason = runtime.unavailable_reason(settings, method_id)
@@ -129,9 +131,8 @@ def set_collection_method(
         raise HTTPException(status_code=400, detail=f"unknown method '{change.method}'")
     if not options[change.method].available:
         raise HTTPException(status_code=409, detail=options[change.method].unavailable_reason)
-    if change.method != runtime.SIMULATOR:
-        runtime.set_value(session, runtime.COLLECTION_METHOD, change.method)
-        session.commit()
+    runtime.set_value(session, runtime.COLLECTION_METHOD, change.method)
+    session.commit()
     return get_collection_method(session)
 
 

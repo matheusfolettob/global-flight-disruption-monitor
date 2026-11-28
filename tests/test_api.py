@@ -130,7 +130,11 @@ def test_alerts_carry_and_filter_by_collection_method(client):
     assert client.get("/summary").json()["collection_method"] == "simulator"
 
 
-def test_collection_method_with_simulator(client):
+def test_collection_method_with_simulator(client, monkeypatch):
+    import app.api.main as api
+    from app.core.config import Settings
+
+    monkeypatch.setattr(api, "get_settings", lambda: Settings(_env_file=None))
     body = client.get("/collection-method").json()
     assert body["active"] == "simulator"
     available = {o["id"]: o["available"] for o in body["options"]}
@@ -164,3 +168,19 @@ def test_collection_method_switch_with_fr24(client, monkeypatch):
     # Without OpenSky configured the stored choice falls back to fr24.
     monkeypatch.setattr(api, "get_settings", lambda: fr24)
     assert client.get("/collection-method").json()["active"] == "fr24"
+
+
+def test_dashboard_switches_from_simulator_to_fr24_when_the_token_exists(client, monkeypatch):
+    import app.api.main as api
+    from app.core.config import Settings
+
+    sim_with_token = Settings(_env_file=None, provider="simulator", fr24_api_token="t")
+    monkeypatch.setattr(api, "get_settings", lambda: sim_with_token)
+    client.put("/collection-method", json={"method": "simulator"})
+    assert client.get("/collection-method").json()["active"] == "simulator"
+    response = client.put("/collection-method", json={"method": "fr24"})
+    assert response.status_code == 200 and response.json()["active"] == "fr24"
+    options = {o["id"]: o for o in response.json()["options"]}
+    assert "Every 15 min" in options["fr24"]["description"]
+    assert "About 1 FR24 credit per flight" in options["fr24"]["credits_note"]
+    client.put("/collection-method", json={"method": "simulator"})

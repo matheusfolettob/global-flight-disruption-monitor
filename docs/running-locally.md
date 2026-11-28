@@ -87,12 +87,16 @@ when the 24 h total drops. To go back to fictional data: `PROVIDER=simulator`.
 
 ### Collection method (switch in the dashboard)
 
-The dashboard has a selector for how data is collected. The change takes effect on the next
-cycle, with no restart; every cycle and every alert records the method that produced it, so
+The dashboard has a selector for how data is collected: Simulator, Flightradar24 only, or
+Flightradar24 + OpenSky. `PROVIDER` in `.env` is only where the monitor starts; a method is
+available as soon as its keys are in `.env` (`FR24_API_TOKEN`, plus the OpenSky ones for the
+hybrid). Flightradar24 cycles run every `FR24_INTERVAL_MINUTES` (15), whatever
+`POLLING_INTERVAL_MINUTES` says, so a 1-minute demo setting never multiplies the credit use.
+The change takes effect on the next cycle (within a minute), with no restart; every cycle and every alert records the method that produced it, so
 the two can be compared later (`GET /alerts?method=fr24` or `?method=hybrid`).
 
 - **Flightradar24 only** (`fr24`, the default): every cycle reads the flight summary of every
-  Vueling flight in the air. About 2 credits per flight per cycle.
+  Vueling flight in the air. About 1 credit per flight in the air per cycle.
 - **Flightradar24 + OpenSky** (`hybrid`): OpenSky positions every 2 min feed the map and the
   trajectory detection; Flightradar24 finds each flight once and then reads again only
   flights with an open event. About 1,000 FR24 credits a day plus about 2,900 OpenSky credits.

@@ -1,11 +1,11 @@
-"""Worker: roda o ciclo de alertas a cada ``POLLING_INTERVAL_MINUTES``.
+"""Worker: runs the alert cycle of the collection method picked in the dashboard.
 
 O ciclo (``app.alerts.cycle``) busca os voos no provedor, grava, roda a detecção e grava
 eventos e alertas. Todo o estado fica no banco: reiniciar o worker não perde nem duplica nada.
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from sqlalchemy.orm import sessionmaker
@@ -41,30 +41,73 @@ def apply_method(provider: FlightDataProvider, method: str, session) -> None:
         provider.fetch_tracks = True
 
 
-def run_once(provider: FlightDataProvider, now: datetime | None = None) -> CycleResult | None:
-    """Um ciclo com sessão própria. Erro inesperado é registrado e não derruba o worker."""
-    settings = get_settings()
-    now = now or datetime.now(UTC)
-    session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
-    try:
-        method = runtime.active_method(session, settings)
-        apply_method(provider, method, session)
-        return run_cycle(
-            session,
-            provider,
-            now,
-            CycleSettings(
-                post_landing_window_minutes=settings.post_landing_window_minutes,
-                stale_event_timeout_minutes=settings.stale_event_timeout_minutes,
-                collection_method=method,
-            ),
-        )
-    except Exception:
-        session.rollback()
-        logger.exception("Ciclo falhou")
-        return None
-    finally:
-        session.close()
+TICK_MINUTES = 1
+
+
+class Worker:
+    """Runs the cycle of the method picked in the dashboard, at that method's interval.
+
+    The scheduler ticks every minute; a tick runs a cycle only when the active method's
+    interval has passed (simulator: POLLING_INTERVAL_MINUTES; Flightradar24: FR24_INTERVAL_
+    MINUTES), or right away when the method was just switched. Providers are built on first
+    use and kept, so the FR24 flight index survives switching back and forth.
+    """
+
+    def __init__(self, settings=None):
+        self.settings = settings or get_settings()
+        self.providers: dict[str, FlightDataProvider] = {}
+        self.last_method: str | None = None
+        self.last_cycle_at: datetime | None = None
+
+    def provider_for(self, method: str) -> FlightDataProvider:
+        kind = "simulator" if method == runtime.SIMULATOR else "flightradar24"
+        if kind not in self.providers:
+            self.providers[kind] = build_provider(self.settings, kind=kind)
+        return self.providers[kind]
+
+    def interval_minutes(self, method: str) -> int:
+        if method == runtime.SIMULATOR:
+            return self.settings.polling_interval_minutes
+        return self.settings.fr24_interval_minutes
+
+    def due(self, method: str, now: datetime) -> bool:
+        if method != self.last_method or self.last_cycle_at is None:
+            return True
+        return now - self.last_cycle_at >= timedelta(minutes=self.interval_minutes(method))
+
+    def tick(self, now: datetime | None = None) -> CycleResult | None:
+        now = now or datetime.now(UTC)
+        session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
+        try:
+            method = runtime.active_method(session, self.settings)
+            if not self.due(method, now):
+                return None
+            if method != self.last_method:
+                logger.info("Collection method: %s", method)
+            self.last_method, self.last_cycle_at = method, now
+            provider = self.provider_for(method)
+            apply_method(provider, method, session)
+            return run_cycle(
+                session,
+                provider,
+                now,
+                CycleSettings(
+                    post_landing_window_minutes=self.settings.post_landing_window_minutes,
+                    stale_event_timeout_minutes=self.settings.stale_event_timeout_minutes,
+                    collection_method=method,
+                ),
+            )
+        except Exception:
+            session.rollback()
+            logger.exception("Ciclo falhou")
+            return None
+        finally:
+            session.close()
+
+    def opensky_tick(self, client, now: datetime | None = None) -> None:
+        provider = self.providers.get("flightradar24")
+        if provider is not None:
+            run_opensky_once(provider, client, now)
 
 
 def run_opensky_once(provider: FlightDataProvider, client, now: datetime | None = None) -> None:
@@ -96,38 +139,38 @@ def run_opensky_once(provider: FlightDataProvider, client, now: datetime | None 
 def main() -> None:
     setup_logging()
     settings = get_settings()
-    provider = build_provider(settings)
+    worker = Worker(settings)
     scheduler = BlockingScheduler(timezone="UTC")
     scheduler.add_job(
-        run_once,
+        worker.tick,
         "interval",
-        args=[provider],
-        minutes=settings.polling_interval_minutes,
+        minutes=TICK_MINUTES,
         id="ingestion-cycle",
         max_instances=1,
         coalesce=True,
     )
-    if settings.provider == "flightradar24" and runtime.opensky_configured(settings):
+    if runtime.fr24_configured(settings) and runtime.opensky_configured(settings):
         from app.providers.opensky.client import OpenSkyClient
 
         client = OpenSkyClient(
             settings.opensky_client_id, settings.opensky_client_secret.get_secret_value()
         )
         scheduler.add_job(
-            run_opensky_once,
+            worker.opensky_tick,
             "interval",
-            args=[provider, client],
+            args=[client],
             minutes=settings.opensky_interval_minutes,
             id="opensky-positions",
             max_instances=1,
             coalesce=True,
         )
     logger.info(
-        "Worker iniciado; provedor=%s, ciclo a cada %s min.",
-        provider.code,
+        "Worker started; simulator every %s min, Flightradar24 every %s min; the method "
+        "picked in the dashboard decides which runs.",
         settings.polling_interval_minutes,
+        settings.fr24_interval_minutes,
     )
-    run_once(provider)
+    worker.tick()
     scheduler.start()
 
 

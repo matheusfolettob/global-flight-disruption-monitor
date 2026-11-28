@@ -60,6 +60,9 @@ class Settings(BaseSettings):
 
     # Frequência inicial de ingestão definida na especificação.
     polling_interval_minutes: int = 15
+    # Flightradar24 cycle interval, separate from the simulator's: each FR24 cycle costs about
+    # 1 credit per flight in the air, so it never follows a short demo POLLING_INTERVAL_MINUTES.
+    fr24_interval_minutes: int = 15
 
     # Janela, após o horário REAL do pouso, em que o alerta continua ativo.
     post_landing_window_minutes: int = 30
