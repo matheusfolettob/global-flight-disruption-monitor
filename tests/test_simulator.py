@@ -165,3 +165,13 @@ def test_registry_builds_simulator():
 def test_registry_rejects_unknown_provider():
     with pytest.raises(ValueError):
         build_provider(Settings(_env_file=None, provider="aeroapi"))
+
+
+def test_registry_requires_fr24_token():
+    with pytest.raises(ValueError, match="FR24_API_TOKEN"):
+        build_provider(Settings(_env_file=None, provider="flightradar24"))
+    provider = build_provider(
+        Settings(_env_file=None, provider="flightradar24", fr24_api_token="x", fr24_env="sandbox")
+    )
+    assert provider.code == "flightradar24"
+    assert provider.client.prefix == "/api/sandbox"

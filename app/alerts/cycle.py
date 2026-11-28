@@ -17,7 +17,8 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.detection.engine import evaluate, expire_stale
+from app.detection.engine import DEFAULT_CONFIG, evaluate, expire_stale
+from app.detection.geo import distance_nm
 from app.domain import models as d
 from app.domain.enums import AlertStatus, EventState, IngestionStatus
 from app.domain.models import alert_closes_at
@@ -40,6 +41,8 @@ class CycleResult:
 class CycleSettings:
     post_landing_window_minutes: int = 30
     stale_event_timeout_minutes: int = 180
+    max_tracks_per_cycle: int = 20
+    """Provedores em que a trilha custa créditos: no máximo tantas trilhas por ciclo."""
 
 
 class _Airports:
@@ -93,12 +96,21 @@ def run_cycle(
         snapshots = []
         result.errors.append(f"provedor: {exc}")
     result.snapshots_received = len(snapshots)
+    budget = _TrackBudget(settings.max_tracks_per_cycle)
 
     for snapshot in snapshots:
         try:
             with session.begin_nested():
                 stored, changed = _process_snapshot(
-                    session, provider, provider_id, run.id, snapshot, airports, now, settings
+                    session,
+                    provider,
+                    provider_id,
+                    run.id,
+                    snapshot,
+                    airports,
+                    now,
+                    settings,
+                    budget,
                 )
             result.snapshots_stored += stored
             result.events_changed += changed
@@ -172,15 +184,21 @@ def _process_snapshot(
     airports: _Airports,
     now: datetime,
     settings: CycleSettings,
+    budget: "_TrackBudget",
 ) -> tuple[int, int]:
     flight_id = _upsert_flight(session, provider_id, snapshot, airports)
     stored = _insert_snapshot(session, flight_id, provider_id, run_id, snapshot, airports)
 
-    positions = _provider_track(provider, snapshot, now)
-    _insert_positions(session, flight_id, provider_id, positions, now)
-    track = _load_track(session, flight_id)
-
     current_row = _latest_event(session, flight_id)
+    if snapshot.position:
+        _insert_positions(session, flight_id, provider_id, [snapshot.position], now)
+    track = _load_track(session, flight_id)
+    if _wants_full_track(provider, snapshot, track, current_row, airports) and budget.take():
+        _insert_positions(
+            session, flight_id, provider_id, _provider_track(provider, snapshot, now), now
+        )
+        track = _load_track(session, flight_id)
+
     current = _to_domain_event(current_row, snapshot.key, airports) if current_row else None
     outcome = evaluate(
         snapshot, track, airports.domain, current, now, settings.post_landing_window_minutes
@@ -191,6 +209,50 @@ def _process_snapshot(
         session, flight_id, current_row, outcome.event, outcome.reasons, airports, now, settings
     )
     return stored, 1
+
+
+class _TrackBudget:
+    def __init__(self, limit: int):
+        self.left = limit
+
+    def take(self) -> bool:
+        if self.left <= 0:
+            return False
+        self.left -= 1
+        return True
+
+
+def _wants_full_track(
+    provider: FlightDataProvider,
+    snapshot: d.FlightSnapshot,
+    stored: list[d.FlightPosition],
+    event: m.FlightEvent | None,
+    airports: _Airports,
+) -> bool:
+    """Pede a trilha completa só quando vale o custo.
+
+    Provedores baratos (o simulador) sempre mandam. Nos que cobram por chamada (FR24), a
+    trilha só é pedida se já há evento aberto, ou se entre os dois últimos ciclos o avião se
+    afastou do destino planejado longe da origem: é o primeiro indício de diversão.
+    """
+    if not getattr(provider, "track_on_demand", False):
+        return True
+    if event is not None and event.state != EventState.CLOSED:
+        return True
+    planned = airports.domain.get(snapshot.planned_destination_icao or "")
+    origin = airports.domain.get(snapshot.key.origin_icao)
+    airborne = [p for p in stored if not p.on_ground]
+    if planned is None or len(airborne) < 2:
+        return False
+    before, last = airborne[-2], airborne[-1]
+    receding = distance_nm(last.latitude, last.longitude, planned.latitude, planned.longitude) - (
+        distance_nm(before.latitude, before.longitude, planned.latitude, planned.longitude)
+    )
+    away_from_origin = origin is None or (
+        distance_nm(last.latitude, last.longitude, origin.latitude, origin.longitude)
+        >= DEFAULT_CONFIG.min_distance_from_origin_nm
+    )
+    return receding >= DEFAULT_CONFIG.min_receding_nm and away_from_origin
 
 
 def _upsert_flight(

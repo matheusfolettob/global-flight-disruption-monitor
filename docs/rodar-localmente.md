@@ -32,16 +32,18 @@ voos são os cenários fictícios da Vueling do simulador.
 - `scripts/stop.sh` para tudo. Os dados ficam guardados para a próxima vez.
 - Com o Mac desligado ou dormindo não há coleta; essas lacunas são aceitas (Q14).
 
-## Chaves dos provedores
+## Usar o Flightradar24
 
-Edite o `.env` (ele nunca vai para o GitHub):
+1. No `.env`, preencha `FR24_API_TOKEN` e deixe `FR24_ENV=sandbox` (dados fixos, sem custo).
+2. Confira a conexão sem gravar nada:
+   `docker compose run --rm worker python -m app.providers.fr24.check`.
+   Ele mostra quantos voos vieram e como cada um foi lido.
+3. Se estiver ok, troque para `PROVIDER=flightradar24` e rode `scripts/start.sh` de novo.
+4. Para dados reais: token de produção e `FR24_ENV=production`. Cada ciclo faz uma chamada
+   de posições ao vivo e os resumos em lotes de 15 voos; a trilha completa só é pedida quando
+   há suspeita de diversão (no máximo 20 por ciclo).
 
-- `FR24_API_TOKEN` e `FR24_ENV=sandbox` para validar com o sandbox do Flightradar24; depois
-  `FR24_ENV=production` com o token de produção.
-- `AEROAPI_KEY` para a conferência pelo AeroAPI.
-
-O adapter do Flightradar24 é o pacote 5 ([escopos](escopos.md)); até ele existir, mantenha
-`PROVIDER=simulator`.
+O `.env` nunca vai para o GitHub. `AEROAPI_KEY` fica para o pacote 6 (conferência).
 
 ## Se algo der errado
 

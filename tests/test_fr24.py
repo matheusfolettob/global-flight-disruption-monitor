@@ -1,0 +1,136 @@
+"""Adapter do Flightradar24 com respostas gravadas (sem chamar a API)."""
+
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from app.providers.base import ProviderError, ProviderRateLimitedError
+from app.providers.fr24.client import FR24Client
+from app.providers.fr24.provider import Flightradar24Provider, flight_number
+
+NOW = datetime(2026, 11, 28, 18, 0, tzinfo=UTC)
+
+LIVE = [
+    {
+        "fr24_id": "39a0b1c2",
+        "flight": "VY1234",
+        "callsign": "VLG1234",
+        "lat": 41.6,
+        "lon": 1.2,
+        "track": 250,
+        "alt": 21000,
+        "gspeed": 410,
+        "vspeed": -900,
+        "squawk": "1234",
+        "timestamp": "2026-11-28T17:59:30Z",
+        "source": "ADSB",
+        "operating_as": "VLG",
+        "painted_as": "VLG",
+        "orig_icao": "LEMD",
+        "dest_icao": "LEZG",
+        "eta": "2026-11-28T18:20:00Z",
+    }
+]
+SUMMARY = {
+    "39a0b1c2": {
+        "fr24_id": "39a0b1c2",
+        "flight": "VY1234",
+        "operating_as": "VLG",
+        "orig_icao": "LEMD",
+        "dest_icao": "LEBL",
+        "dest_icao_actual": None,
+        "datetime_takeoff": "2026-11-28T17:05:00",
+        "flight_ended": False,
+    },
+    "39a0ffff": {
+        "fr24_id": "39a0ffff",
+        "flight": "VY2000",
+        "operating_as": "VLG",
+        "orig_icao": "LEAL",
+        "dest_icao": "LEBL",
+        "dest_icao_actual": "LERS",
+        "datetime_takeoff": "2026-11-28T16:00:00",
+        "datetime_landed": "2026-11-28T17:10:00",
+        "flight_ended": True,
+    },
+}
+
+
+def make_client(handler, sandbox=True):
+    return FR24Client(
+        "token",
+        sandbox=sandbox,
+        http=httpx.Client(base_url="https://fr24.test", transport=httpx.MockTransport(handler)),
+    )
+
+
+def recorded(calls):
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        path = request.url.path
+        if path.endswith("/live/flight-positions/full"):
+            return httpx.Response(200, json={"data": LIVE})
+        if path.endswith("/flight-summary/full"):
+            ids = request.url.params["flight_ids"].split(",")
+            return httpx.Response(200, json={"data": [SUMMARY[i] for i in ids if i in SUMMARY]})
+        if path.endswith("/flight-tracks"):
+            return httpx.Response(200, json={"data": [{"fr24_id": "x", "tracks": LIVE}]})
+        return httpx.Response(404)
+
+    return handler
+
+
+def test_sandbox_prefix_headers_and_airline_filter():
+    calls = []
+    client = make_client(recorded(calls))
+    client.live_positions(["VLG"])
+    assert calls[0].url.path == "/api/sandbox/live/flight-positions/full"
+    assert calls[0].url.params["operating_as"] == "VLG"
+    assert calls[0].headers["Authorization"] == "Bearer token"
+    assert calls[0].headers["Accept-Version"] == "v1"
+    make_client(recorded(calls), sandbox=False).live_positions(["VLG"])
+    assert calls[1].url.path == "/api/live/flight-positions/full"
+
+
+def test_live_flight_with_changed_destination_becomes_snapshot():
+    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"])
+    (s,) = provider.fetch_snapshots(NOW)
+    assert (s.key.airline_code, s.key.flight_number, s.key.origin_icao) == ("VLG", "1234", "LEMD")
+    assert s.key.operational_date.isoformat() == "2026-11-28"
+    # Destino planejado do resumo; o ao vivo mostra outro: o motor trata como diversão (D9).
+    assert s.planned_destination_icao == "LEBL"
+    assert s.reported_destination_icao == "LEZG"
+    assert s.provider_reports_diversion is None
+    assert s.position.altitude_ft == 21000 and not s.position.on_ground
+    assert s.actual_arrival_at is None
+
+
+def test_flight_that_left_live_list_is_followed_until_landing():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"])
+    provider._last_live["39a0ffff"] = NOW.replace(hour=17)
+    snapshots = {s.external_ref.external_id: s for s in provider.fetch_snapshots(NOW)}
+    landed = snapshots["39a0ffff"]
+    assert landed.actual_arrival_icao == "LERS"
+    assert landed.actual_arrival_at == datetime(2026, 11, 28, 17, 10, tzinfo=UTC)
+    assert landed.position is None
+    # Uma chamada ao vivo e uma de resumo (os dois voos cabem num lote de 15).
+    assert len(calls) == 2
+
+
+def test_errors_are_translated():
+    for status, error in (
+        (401, ProviderError),
+        (402, ProviderError),
+        (429, ProviderRateLimitedError),
+    ):
+        client = make_client(lambda r, s=status: httpx.Response(s))
+        with pytest.raises(error):
+            client.live_positions(["VLG"])
+
+
+def test_flight_number_from_flight_or_callsign():
+    assert flight_number({"flight": "VY1234"}, "VLG") == "1234"
+    assert flight_number({"flight": None, "callsign": "VLG24CL"}, "VLG") == "24CL"
+    assert flight_number({"flight": None, "callsign": "IBE123"}, "VLG") is None
