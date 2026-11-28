@@ -1,0 +1,1 @@
+"""API FastAPI e rotas."""
