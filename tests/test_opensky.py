@@ -135,3 +135,22 @@ def test_hybrid_cycle_stores_positions_and_credits_left():
         with engine.begin() as conn:
             conn.execute(text("TRUNCATE providers, airports, runtime_settings CASCADE"))
         engine.dispose()
+
+
+def test_client_renews_token_once_on_401():
+    calls = {"token": 0, "states": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "token" in str(request.url):
+            calls["token"] += 1
+            return httpx.Response(200, json={"access_token": "abc", "expires_in": 1800})
+        calls["states"] += 1
+        if calls["states"] == 1:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"states": [STATE]})
+
+    client = OpenSkyClient(
+        "id", "secret", http=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    assert len(client.states((27, -19, 62, 33))) == 1
+    assert calls == {"token": 2, "states": 2}

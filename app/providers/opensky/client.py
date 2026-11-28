@@ -76,17 +76,24 @@ class OpenSkyClient:
         self._token_until = time.monotonic() + max(int(body.get("expires_in", 1800)) - 120, 60)
         return self._token
 
-    def states(self, bbox: tuple[float, float, float, float]) -> list[list]:
-        lamin, lomin, lamax, lomax = bbox
-        params = {"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}
+    def _get_states(self, params: dict) -> httpx.Response:
         try:
-            response = self._http.get(
+            return self._http.get(
                 f"{API_URL}/states/all",
                 params=params,
                 headers={"Authorization": f"Bearer {self._bearer()}"},
             )
         except httpx.HTTPError as exc:
             raise ProviderUnavailableError(f"OpenSky: {exc}") from exc
+
+    def states(self, bbox: tuple[float, float, float, float]) -> list[list]:
+        lamin, lomin, lamax, lomax = bbox
+        params = {"lamin": lamin, "lomin": lomin, "lamax": lamax, "lomax": lomax}
+        response = self._get_states(params)
+        if response.status_code == 401:
+            # Token expired early: get a new one and retry once (per the OpenSky docs).
+            self._token = None
+            response = self._get_states(params)
         if response.status_code == 401:
             self._token = None
             raise ProviderError("OpenSky: token expired or refused (401)")
