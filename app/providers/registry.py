@@ -20,7 +20,13 @@ def build_provider(settings: Settings, now: datetime | None = None) -> FlightDat
         if not token:
             raise ValueError("PROVIDER=flightradar24 precisa de FR24_API_TOKEN no .env")
         client = FR24Client(token)
-        return Flightradar24Provider(client, settings.monitored_airlines.split(","))
+        return Flightradar24Provider(
+            client,
+            settings.monitored_airlines.split(","),
+            collection=settings.fr24_collection,
+            daily_credit_cap=settings.fr24_daily_credit_cap,
+            interval_minutes=settings.polling_interval_minutes,
+        )
     raise ValueError(
         f"Provedor '{settings.provider}' não implementado. Use simulator ou flightradar24."
     )

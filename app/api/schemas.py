@@ -30,6 +30,10 @@ class Summary(BaseModel):
     active_alerts: int
     last_cycle_at: datetime | None
     last_cycle_status: str | None
+    fr24_credits_24h: int | None = None
+    """FR24 credits spent in the last 24 h (FR24 /api/usage); None when FR24 is not in use."""
+    fr24_credit_cap: int | None = None
+    """Daily cap set in FR24_DAILY_CREDIT_CAP; collection pauses when it is reached."""
 
 
 class AlertItem(BaseModel):

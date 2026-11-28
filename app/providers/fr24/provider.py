@@ -4,9 +4,18 @@ O Flightradar24 não tem um aviso explícito de diversão. O sinal vem do destin
 voo traz o destino planejado (``dest_icao``) e o destino real (``dest_icao_actual``). Quando
 os dois diferem, o motor trata como diversão informada pelo provedor (D9).
 
-Custo: uma chamada de posições ao vivo por ciclo, mais resumos em lotes de 15 voos. Voos que
-sumiram da lista ao vivo continuam sendo consultados por algumas horas, para saber onde
-pousaram. A trilha completa só é pedida quando o ciclo precisa (ver ``app.alerts.cycle``).
+Two collection modes (``FR24_COLLECTION``):
+
+- ``summary`` (default): flight summary light, 1 credit per flight per cycle. One query finds
+  the airline's flights in a recent time window; flights already known and not ended are then
+  followed by id. No live positions: detection relies on the destination FR24 reports, and the
+  full track (40 credits) is only fetched for flights with an open event.
+- ``positions``: live positions full (8 credits per flight) plus summaries full (2 per flight).
+  Much more expensive; kept for short tests.
+
+Before each cycle the provider checks the credits spent in the last 24 h (FR24 ``/api/usage``,
+or the client's own estimate if that is higher) and stops collecting at
+``FR24_DAILY_CREDIT_CAP``.
 """
 
 import logging
@@ -14,7 +23,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from app.domain.models import ExternalFlightRef, FlightKey, FlightPosition, FlightSnapshot
-from app.providers.base import FlightDataProvider
+from app.providers.base import FlightDataProvider, ProviderError
 from app.providers.fr24.client import FR24Client
 
 logger = logging.getLogger(__name__)
@@ -23,6 +32,11 @@ FOLLOW_AFTER_LIVE = timedelta(hours=3)
 """Por quanto tempo um voo que saiu da lista ao vivo ainda é consultado no resumo."""
 
 ON_GROUND_MAX_SPEED_KT = 50
+
+FIRST_DISCOVERY_WINDOW = timedelta(hours=4)
+"""On the first cycle, look further back to pick up flights already in the air."""
+
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 
 def parse_time(value: str | None) -> datetime | None:
@@ -69,13 +83,84 @@ class Flightradar24Provider(FlightDataProvider):
     track_on_demand = True
     """Trilha custa créditos: o ciclo só pede quando há suspeita ou evento aberto."""
 
-    def __init__(self, client: FR24Client, airlines: list[str]):
+    def __init__(
+        self,
+        client: FR24Client,
+        airlines: list[str],
+        collection: str = "summary",
+        daily_credit_cap: int = 0,
+        interval_minutes: int = 15,
+    ):
         self.client = client
         self.airlines = [a.strip().upper() for a in airlines if a.strip()]
+        self.collection = collection
+        self.daily_credit_cap = daily_credit_cap
+        self.interval = timedelta(minutes=interval_minutes)
+        self.credits_24h: int | None = None
+        """Last known credits spent in 24 h (shown in the logs and checked against the cap)."""
         self._last_live: dict[str, datetime] = {}
         """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
+        self._last_window_end: datetime | None = None
 
     def fetch_snapshots(self, now: datetime) -> list[FlightSnapshot]:
+        self._check_credit_cap()
+        if self.collection == "summary":
+            return self._from_summaries(now)
+        return self._from_positions(now)
+
+    def _check_credit_cap(self) -> None:
+        estimate = self.client.estimated_credits_24h()
+        try:
+            reported = self.client.credits_used_24h()
+        except ProviderError as exc:
+            logger.warning("FR24 /usage failed (%s); using the local estimate", exc)
+            reported = 0
+        self.credits_24h = max(reported, estimate)
+        logger.info(
+            "FR24 credits in the last 24 h: %s (cap %s)",
+            self.credits_24h,
+            self.daily_credit_cap or "none",
+        )
+        if self.daily_credit_cap and self.credits_24h >= self.daily_credit_cap:
+            raise ProviderError(
+                f"FR24 daily credit cap reached ({self.credits_24h}/{self.daily_credit_cap}); "
+                "collection paused until the 24 h total drops"
+            )
+
+    def _from_summaries(self, now: datetime) -> list[FlightSnapshot]:
+        start = self._last_window_end or now - FIRST_DISCOVERY_WINDOW
+        start = min(start, now - self.interval) - timedelta(minutes=5)
+        found = self.client.summary_light(
+            {
+                "operating_as": ",".join(self.airlines),
+                "flight_datetime_from": start.astimezone(UTC).strftime(TIME_FORMAT),
+                "flight_datetime_to": now.astimezone(UTC).strftime(TIME_FORMAT),
+            }
+        )
+        self._last_window_end = now
+        rows = {r["fr24_id"]: r for r in found if r.get("fr24_id")}
+        follow = [
+            fid
+            for fid, seen in self._last_live.items()
+            if fid not in rows and now - seen <= FOLLOW_AFTER_LIVE
+        ]
+        if follow:
+            rows.update({r["fr24_id"]: r for r in self.client.summary_light_by_ids(follow)})
+        snapshots = []
+        for fid, row in rows.items():
+            if row.get("flight_ended"):
+                self._last_live.pop(fid, None)
+            else:
+                self._last_live[fid] = now
+            snapshot = self._snapshot(fid, None, row, now)
+            if snapshot is not None:
+                snapshots.append(snapshot)
+        self._last_live = {
+            fid: seen for fid, seen in self._last_live.items() if now - seen <= FOLLOW_AFTER_LIVE
+        }
+        return snapshots
+
+    def _from_positions(self, now: datetime) -> list[FlightSnapshot]:
         live = {r["fr24_id"]: r for r in self.client.live_positions(self.airlines)}
         for fr24_id in live:
             self._last_live[fr24_id] = now

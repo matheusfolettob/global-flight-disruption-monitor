@@ -13,7 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app import __version__
+from app.api.credits import fr24_credits_24h
 from app.api.schemas import AlertDetail, AlertItem, LiveFlight, PositionOut, Summary
+from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.domain.enums import AlertStatus
 from app.repositories import queries
@@ -34,8 +36,13 @@ def health() -> dict[str, str]:
 
 @app.get("/summary")
 def summary(session: SessionDep) -> Summary:
-    """Header counters: tracked flights, active alerts and last cycle."""
-    return queries.summary(session)
+    """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
+    settings = get_settings()
+    result = queries.summary(session)
+    if settings.provider == "flightradar24":
+        result.fr24_credits_24h = fr24_credits_24h(settings)
+        result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
+    return result
 
 
 @app.get("/alerts")

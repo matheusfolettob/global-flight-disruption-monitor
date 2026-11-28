@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     # Só um rótulo: o que define sandbox ou produção é o próprio token (mesma URL).
     # sandbox: dados fixos, sem custo. production: dados reais, consome créditos do Explorer.
     fr24_env: Literal["sandbox", "production"] = "sandbox"
+    # How the FR24 cycle collects: "summary" (flight summary light, 1 credit per flight, no
+    # live positions) or "positions" (live positions full, 8 credits per flight).
+    fr24_collection: Literal["summary", "positions"] = "summary"
+    # Pause FR24 collection once the last 24 h spent this many credits (0 = no cap).
+    fr24_daily_credit_cap: int = 15000
     aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o

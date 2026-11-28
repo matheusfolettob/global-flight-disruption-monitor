@@ -54,15 +54,36 @@ and result of the last cycle.
 
 ## Using Flightradar24
 
-1. In `.env`, fill in `FR24_API_TOKEN` and keep `FR24_ENV=sandbox`. The sandbox token uses the
-   same address and returns fixed data at no cost.
-2. Check the connection without storing anything:
+### Live, with the whole Vueling fleet
+
+1. In `.env`:
+   ```
+   PROVIDER=flightradar24
+   FR24_API_TOKEN=<production token>
+   FR24_ENV=production
+   FR24_COLLECTION=summary
+   FR24_DAILY_CREDIT_CAP=15000
+   POLLING_INTERVAL_MINUTES=15
+   SIMULATOR_HEAD_START_MINUTES=0
+   ```
+2. Check once without storing anything (costs a few hundred credits: the first query looks
+   4 h back to find flights already in the air):
    `docker compose run --rm worker python -m app.providers.fr24.check`.
-   It shows how many flights came back and how each one was read.
-3. If it looks fine, switch to `PROVIDER=flightradar24` and run `scripts/start.sh` again.
-4. For real data: a production token and `FR24_ENV=production`. Each cycle makes one live
-   positions call and fetches summaries in batches of 15 flights; the full track is only
-   requested when a diversion is suspected (at most 20 per cycle).
+3. `scripts/stop.sh` and `scripts/start.sh`.
+4. Follow the credits at `localhost:8000/summary` (`fr24_credits_24h` and `fr24_credit_cap`)
+   or in the worker log: `docker compose logs -f worker | grep credits`.
+
+How it collects (`FR24_COLLECTION=summary`): every cycle, one flight summary light query finds
+the Vueling flights of the last minutes, and the flights already known and still flying are
+followed by id. Each flight costs 1 credit per cycle; with about 100 flights in the air that
+is roughly 10,000 credits a day (estimate). There are no live positions in this mode, so the
+map shows no aircraft; detection relies on the destination FR24 reports (`dest_icao_actual`),
+and the full track (40 credits) is only fetched for flights with an open alert.
+
+**Credit cap:** before each cycle the worker reads the credits spent in the last 24 h
+(FR24 `/api/usage`, or its own estimate if higher). At `FR24_DAILY_CREDIT_CAP` it stops
+collecting and the cycle shows the error "daily credit cap reached"; it resumes on its own
+when the 24 h total drops. To go back to fictional data: `PROVIDER=simulator`.
 
 ### One day of real operation (test)
 
