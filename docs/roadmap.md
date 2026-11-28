@@ -1,32 +1,31 @@
-# Roadmap de implementação
+# Implementation roadmap
 
-Os pacotes do MVP local, com fluxograma de cada um, estão em [escopos.md](escopos.md).
+The local MVP packages, each with a flowchart, are in [scopes.md](scopes.md).
 
-Ordem definida no arquivo mestre: contratos internos, simulador e testes antes de qualquer
-integração real com provedor. Cada etapa vira um ou mais pull requests pequenos.
+Order set in the master file: internal contracts, simulator and tests before any real
+provider integration. Each step becomes one or more small pull requests.
 
-1. **Esqueleto do repositório** — estrutura de pastas, configuração, Docker Compose
-   (api, worker, dashboard, db), CI com lint e testes, `/health`. *(feito)*
-2. **Modelo canônico e schema** — entidades Pydantic (Flight, FlightSnapshot, FlightPosition,
-   Airport, FlightEvent, Alert, Provider, IngestionRun), modelos SQLAlchemy e primeira
-   migração Alembic ([Documento 05](05-database-design.md)). *(feito)*
-3. **Adapter simulador** — interface de provedor e simulador com trajetórias de teste:
-   rota normal, espera/circuito, aproximação a alternado, retorno à origem e troca de
-   aeroporto candidato. *(feito, ver [simulador.md](simulador.md))*
-4. **Motor de detecção** — regras de diversão possível/confirmada com evidências e confiança;
-   thresholds configuráveis (os valores finais dependem de dados reais).
-   *(feito, ver [03-regras-de-deteccao.md](03-regras-de-deteccao.md))*
-5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
-   encerramento 30 min após o horário real do pouso, recuperação após reinício. *(feito, `app/alerts/cycle.py`)*
-6. **API** — `/summary`, `/alerts` (ativos e histórico, com filtros) e `/alerts/{id}`. *(feito)*
-7. **Dashboard** — alertas ativos, detalhe com trajetória e linha do tempo, histórico. *(feito)*
-8. **Provedor real** — primeiro o adapter do Flightradar24 Explorer (fonte principal), depois o
-   do AeroAPI Personal (conferência), conforme D1. Wingbits fica para depois.
-9. **AWS** — implantação (Documento 09).
+1. **Repository skeleton**: folder layout, configuration, Docker Compose (api, worker,
+   dashboard, db), lint and tests, `/health`. *(done)*
+2. **Canonical model and schema**: Pydantic entities (Flight, FlightSnapshot, FlightPosition,
+   Airport, FlightEvent, Alert, Provider, IngestionRun), SQLAlchemy models and the first
+   Alembic migration ([Document 05](05-database-design.md)). *(done)*
+3. **Simulator adapter**: provider interface and a simulator with test trajectories: normal
+   route, holding, approach to an alternate, return to origin and change of candidate airport.
+   *(done, see [simulator.md](simulator.md))*
+4. **Detection engine**: possible/confirmed diversion rules with evidence and confidence;
+   configurable thresholds (final values depend on real data).
+   *(done, see [03-detection-rules.md](03-detection-rules.md))*
+5. **Idempotent alert cycle**: occurrence key, state promotion without duplicates, closing
+   30 min after the actual landing time, recovery after a restart. *(done, `app/alerts/cycle.py`)*
+6. **API**: `/summary`, `/alerts` (active and history, with filters) and `/alerts/{id}`. *(done)*
+7. **Dashboard**: active alerts, detail with track and timeline, history. *(done)*
+8. **Real provider**: first the Flightradar24 Explorer adapter (main source, done), then
+   AeroAPI Personal (cross-check), per D1. Wingbits comes later.
+9. **AWS**: deployment (Document 09).
 
-## Decisões em aberto
+## Open questions
 
-Fornecedor de dados, disponibilidade de plano de voo/alternados, status explícito de diversão,
-thresholds de detecção, universo de voos monitorados, validade dos 15 min no contrato,
-retenção, fonte do horário real de pouso, chave de identidade/codeshare e metas de SLA.
-Não codificar nenhuma suposição sobre esses pontos como fato.
+Explicit diversion status from the provider, detection thresholds, the 15-min interval in the
+contract, retention, source of the actual landing time, identity key/codeshare and SLA
+targets. Do not code any assumption about these as fact.

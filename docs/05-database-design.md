@@ -1,24 +1,24 @@
 # 05 · Database Design & Data Modeling
 
-> Versão inicial, implementada em `app/domain/` (modelo canônico) e `app/repositories/models.py`
-> (tabelas), com a migração `migrations/versions/20261128_0001_schema_inicial.py`.
+> Initial version, implemented in `app/domain/` (canonical model) and `app/repositories/models.py`
+> (tables), with the migration `migrations/versions/20261128_0001_schema_inicial.py`.
 
-## Visão de produto
+## Product view
 
-O banco guarda três coisas diferentes, e o desenho mantém essa separação:
+The database stores three different things, and the design keeps them apart:
 
-1. **O que o provedor disse** (snapshots e posições): nunca é sobrescrito nem misturado com
-   inferências.
-2. **O que o sistema concluiu** (eventos, evidências, confiança): sempre com a origem da
-   conclusão (`observed` ou `inferred`) e o motivo.
-3. **O que aparece no painel** (alertas): um por ocorrência, com o horário em que sai da lista
-   ativa calculado a partir do pouso real.
+1. **What the provider said** (snapshots and positions): never overwritten or mixed with
+   inferences.
+2. **What the system concluded** (events, evidence, confidence): always with the source of the
+   conclusion (`observed` or `inferred`) and the reason.
+3. **What the dashboard shows** (alerts): one per occurrence, with the time it leaves the active
+   list computed from the actual landing.
 
-Garantias importantes ficam no próprio banco, não só no código: um voo não consegue ter dois
-eventos ativos ao mesmo tempo, um evento não consegue ter dois alertas, e um aeroporto candidato
-não pode ser gravado sem dizer se foi informado pelo provedor ou inferido.
+Key guarantees live in the database itself, not only in the code: a flight cannot have two
+active events at once, an event cannot have two alerts, and a candidate airport cannot be stored
+without saying whether the provider reported it or it was inferred.
 
-## Diagrama
+## Diagram
 
 ```mermaid
 erDiagram
@@ -27,11 +27,11 @@ erDiagram
     providers ||--o{ provider_raw_records : ""
     providers ||--o{ flight_snapshots : ""
     providers ||--o{ flight_positions : ""
-    airports ||--o{ flights : "origem / destino planejado"
+    airports ||--o{ flights : "origin / planned destination"
     flights ||--o{ flight_external_ids : ""
     flights ||--o{ flight_snapshots : ""
     flights ||--o{ flight_positions : ""
-    flights ||--o{ flight_events : "ocorrências"
+    flights ||--o{ flight_events : "occurrences"
     ingestion_runs ||--o{ flight_snapshots : ""
     ingestion_runs ||--o{ provider_raw_records : ""
     provider_raw_records ||--o{ flight_snapshots : ""
@@ -39,83 +39,85 @@ erDiagram
     flights ||--o{ flight_plans : ""
     providers ||--o{ flight_plans : ""
     flight_events ||--o{ event_evidence : ""
-    flight_events ||--o{ event_state_changes : "histórico"
-    flight_events ||--o| alerts : "um alerta"
-    airports ||--o{ flight_events : "candidato / pouso real"
+    flight_events ||--o{ event_state_changes : "history"
+    flight_events ||--o| alerts : "one alert"
+    airports ||--o{ flight_events : "candidate / actual landing"
 ```
 
-## Tabelas
+## Tables
 
-| Tabela | Finalidade | Chaves e restrições principais |
+| Table | Purpose | Main keys and constraints |
 | --- | --- | --- |
-| `providers` | Fornecedores de dados (inclui `simulator`). | `code` único |
-| `airports` | Cadastro de aeroportos (ICAO, IATA, coordenadas, fuso). | `icao_code` único; CHECK de latitude/longitude |
-| `flights` | Identidade interna do voo. | Único em (`airline_code`, `flight_number`, `operational_date`, `origin_airport_id`) |
-| `flight_external_ids` | IDs do voo em cada provedor; um voo pode ter vários. | Único em (`provider_id`, `external_id`) |
-| `ingestion_runs` | Cada execução da coleta: início/fim, status, contagens, erros. | Índice em `started_at` |
-| `provider_raw_records` | Payload original, **só se o contrato permitir**. `expires_at` aplica a retenção. | CHECK: `payload` ou `storage_uri` |
-| `flight_snapshots` | Estado observado do voo num instante: status original do provedor (`provider_status_raw`), flag de diversão (`provider_reports_diversion`), destino informado, horários e pouso real. | Único em (`flight_id`, `provider_id`, `observed_at`), o que torna o reprocessamento idempotente |
-| `flight_positions` | Posições (lat/lon, altitude, velocidade, rumo). | Único em (`flight_id`, `provider_id`, `observed_at`) |
-| `flight_plans` | Rota arquivada (fixos) e alternados, **só se o provedor enviar**. Alternados nunca confirmam diversão. | Único em (`flight_id`, `provider_id`, `observed_at`) |
-| `flight_events` | Ocorrência de desvio ou retorno à origem, com estado, aeroporto candidato, confiança e pouso real. | Ver abaixo |
-| `event_evidence` | Evidências que sustentam o evento (append-only). | FK para o snapshot de origem, quando houver |
-| `event_state_changes` | Histórico de mudanças de estado, de aeroporto candidato e de confiança. | Índice em (`event_id`, `changed_at`) |
-| `alerts` | Representação do evento no painel. | `event_id` único; índice em (`status`, `closes_at`) |
+| `providers` | Data vendors (including `simulator`). | `code` unique |
+| `airports` | Airport list (ICAO, IATA, coordinates, time zone). | `icao_code` unique; CHECK on latitude/longitude |
+| `flights` | Internal flight identity. | Unique on (`airline_code`, `flight_number`, `operational_date`, `origin_airport_id`) |
+| `flight_external_ids` | The flight's IDs at each provider; a flight can have several. | Unique on (`provider_id`, `external_id`) |
+| `ingestion_runs` | Each collection run: start/end, status, counts, errors. | Index on `started_at` |
+| `provider_raw_records` | Original payload, **only if the contract allows it**. `expires_at` enforces retention. | CHECK: `payload` or `storage_uri` |
+| `flight_snapshots` | The flight's observed state at an instant: the provider's original status (`provider_status_raw`), diversion flag (`provider_reports_diversion`), reported destination, times and actual landing. | Unique on (`flight_id`, `provider_id`, `observed_at`), which makes reprocessing idempotent |
+| `flight_positions` | Positions (lat/lon, altitude, speed, heading). | Unique on (`flight_id`, `provider_id`, `observed_at`) |
+| `flight_plans` | Filed route (fixes) and alternates, **only if the provider sends them**. Alternates never confirm a diversion. | Unique on (`flight_id`, `provider_id`, `observed_at`) |
+| `flight_events` | A diversion or return-to-origin occurrence, with state, candidate airport, confidence and actual landing. | See below |
+| `event_evidence` | Evidence behind the event (append-only). | FK to the source snapshot, when there is one |
+| `event_state_changes` | History of changes in state, candidate airport and confidence. | Index on (`event_id`, `changed_at`) |
+| `alerts` | The event as shown on the dashboard. | `event_id` unique; index on (`status`, `closes_at`) |
 
-### `flight_events` em detalhe
+### `flight_events` in detail
 
-- **Chave de ocorrência:** (`flight_id`, `occurrence_seq`). A primeira ocorrência de um voo tem
-  `occurrence_seq = 1`. Se ela for encerrada e surgir outra no mesmo voo, a nova recebe `2`.
-- **Um evento ativo por voo:** índice único parcial em `flight_id` onde `state <> 'closed'`.
-  Reiniciar o worker ou reprocessar a mesma resposta não consegue abrir um segundo evento.
-- **Estados:** `possible` → `confirmed` → `landed` → `closed`. Estados não regridem
-  (`app.domain.models.can_transition`). `closed` também cobre o descarte de uma hipótese
-  (`closure_reason = 'dismissed'`, por exemplo um voo que circulou e retomou o destino).
-- **Aeroporto candidato:** `candidate_airport_id` sempre vem com `candidate_airport_source`
-  (`observed` ou `inferred`). Só `observed` pode ser exibido como destino confirmado.
-- **Latência do provedor:** `provider_signal_observed_at` e `provider_signal_received_at`
-  registram o primeiro sinal explícito de diversão. Comparados com `detected_at` (inferência por
-  trajetória), medem se o provedor avisa durante o voo ou só depois do pouso.
-- **Pouso:** o estado `landed` exige `actual_landing_airport_id` e `actual_landing_at`.
-  `actual_landing_source` diz se o pouso foi informado pelo provedor (`observed`) ou
-  inferido pela trajetória (`inferred`); migração `0002`. Pela decisão D15, hoje só o provedor
-  define o pouso.
-- **Sem pouso informado:** `closure_reason = 'no_landing_reported'` encerra o evento 3 h após o
-  último dado (D16; migração `0002`).
-- **Encerramento:** `alerts.closes_at = actual_landing_at + 30 min`
-  (`POST_LANDING_WINDOW_MINUTES`), calculado sobre o horário real do pouso, mesmo que a
-  informação chegue atrasada.
+- **Occurrence key:** (`flight_id`, `occurrence_seq`). A flight's first occurrence has
+  `occurrence_seq = 1`. If it closes and another one appears on the same flight, the new one
+  gets `2`.
+- **One active event per flight:** partial unique index on `flight_id` where `state <> 'closed'`.
+  Restarting the worker or reprocessing the same response cannot open a second event.
+- **States:** `possible` → `confirmed` → `landed` → `closed`. States never go backwards
+  (`app.domain.models.can_transition`). `closed` also covers dismissing a hypothesis
+  (`closure_reason = 'dismissed'`, for example a flight that circled and resumed its destination).
+- **Candidate airport:** `candidate_airport_id` always comes with `candidate_airport_source`
+  (`observed` or `inferred`). Only `observed` can be shown as a confirmed destination.
+- **Provider latency:** `provider_signal_observed_at` and `provider_signal_received_at` record
+  the first explicit diversion signal. Compared with `detected_at` (trajectory inference), they
+  measure whether the provider reports during the flight or only after landing.
+- **Landing:** the `landed` state requires `actual_landing_airport_id` and `actual_landing_at`.
+  `actual_landing_source` says whether the landing was reported by the provider (`observed`) or
+  inferred from the trajectory (`inferred`); migration `0002`. Per decision D15, only the
+  provider sets the landing today.
+- **No landing reported:** `closure_reason = 'no_landing_reported'` closes the event 3 h after
+  the last data (D16; migration `0002`).
+- **Closing:** `alerts.closes_at = actual_landing_at + 30 min`
+  (`POST_LANDING_WINDOW_MINUTES`), computed from the actual landing time, even if that
+  information arrives late.
 
-## Relação com os provedores avaliados
+## Mapping to the providers evaluated
 
-O modelo continua agnóstico de fornecedor, mas cobre o que o
-[comparativo de APIs](https://claude.ai/artifact/RSzBr47ahhwx8xre9rVnrB) levantou:
+The model stays vendor-agnostic, but covers what the
+[API comparison](https://claude.ai/artifact/RSzBr47ahhwx8xre9rVnrB) found:
 
-| Situação no provedor | Onde cabe no modelo |
+| Provider situation | Where it fits in the model |
 | --- | --- |
-| Flag explícita de diversão (ex.: `diverted` no AeroAPI) | `flight_snapshots.provider_reports_diversion` |
-| Destino real diferente do planejado (ex.: `destination_icao_actual` no Flightradar24) | `flight_snapshots.reported_destination_airport_id` / `actual_arrival_airport_id` |
-| Status em código próprio (ex.: `D`/`R` no Cirium) | `flight_snapshots.provider_status_raw`; o adapter traduz para a flag |
-| Voo desviado devolvido com o mesmo ID, ou continuação com outro ID | `flight_external_ids` (vários IDs por voo; um ID nunca aponta para dois voos) |
-| Rota arquivada e alternados | `flight_plans` |
-| Horários no fuso do aeroporto de diversão | Normalização para UTC no modelo canônico |
+| Explicit diversion flag (e.g. `diverted` in AeroAPI) | `flight_snapshots.provider_reports_diversion` |
+| Actual destination different from the planned one (e.g. `destination_icao_actual` in Flightradar24) | `flight_snapshots.reported_destination_airport_id` / `actual_arrival_airport_id` |
+| Status in its own code (e.g. `D`/`R` in Cirium) | `flight_snapshots.provider_status_raw`; the adapter translates it to the flag |
+| Diverted flight returned with the same ID, or a continuation with another ID | `flight_external_ids` (several IDs per flight; one ID never points to two flights) |
+| Filed route and alternates | `flight_plans` |
+| Times in the diversion airport's time zone | Normalized to UTC in the canonical model |
 
-## Decisões de modelagem
+## Modeling decisions
 
-- **UUID** como chave primária em todas as tabelas, gerado pela aplicação.
-- **Timestamps com fuso** (`timestamptz`) em tudo, normalizados para UTC já no modelo canônico
-  (há provedores que trocam o fuso para o do aeroporto de diversão). Registros observados guardam o instante na
-  origem (`observed_at`) e o de recebimento (`received_at`/`recorded_at`).
-- **Enums como texto com CHECK**, em vez de tipos `ENUM` nativos do PostgreSQL, para facilitar a
-  evolução por migração.
-- **Nomes de constraints padronizados** (`pk_`, `fk_`, `uq_`, `ix_`, `ck_`) para migrações estáveis.
-- **Snapshots guardam só valores observados.** Nada inferido entra nessas tabelas.
+- **UUID** primary keys on every table, generated by the application.
+- **Time zone-aware timestamps** (`timestamptz`) everywhere, normalized to UTC in the canonical
+  model (some providers switch to the diversion airport's time zone). Observed records keep the
+  instant at the source (`observed_at`) and when it was received (`received_at`/`recorded_at`).
+- **Enums as text with CHECK**, instead of native PostgreSQL `ENUM` types, so they are easier to
+  evolve through migrations.
+- **Standard constraint names** (`pk_`, `fk_`, `uq_`, `ix_`, `ck_`) for stable migrations.
+- **Snapshots only store observed values.** Nothing inferred goes into these tables.
 
-## Pendências (dependem de decisões em aberto)
+## Open items (depend on open decisions)
 
-- **Identidade de voo e codeshare:** a chave atual é provisória. Ainda falta definir como tratar
-  codeshare e mudança de número. `flight_external_ids` já permite vários IDs por voo.
-- **Retenção:** prazos de `provider_raw_records`, `flight_positions` e `flight_snapshots`
-  dependem do contrato com o provedor.
-- **Particionamento de `flight_positions`:** avaliar quando houver volume real.
-- **Carga de aeroportos:** a fonte do cadastro ainda precisa ser definida (script em `scripts/`).
+- **Flight identity and codeshare:** the current key is provisional. How to handle codeshare and
+  flight number changes is still open. `flight_external_ids` already allows several IDs per flight.
+- **Retention:** retention for `provider_raw_records`, `flight_positions` and `flight_snapshots`
+  depends on the provider contract.
+- **Partitioning `flight_positions`:** evaluate once there is real volume.
+- **Airport load:** OurAirports, large and medium airports only (D20, Q9), via
+  `scripts/load_airports.py`.

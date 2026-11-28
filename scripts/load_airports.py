@@ -1,12 +1,12 @@
-"""Carrega o cadastro de aeroportos do OurAirports no banco (pacote 2, D20, Q9).
+"""Loads the OurAirports airport list into the database (package 2, D20, Q9).
 
-Uso:
-    python scripts/load_airports.py                 # baixa o arquivo público
-    python scripts/load_airports.py airports.csv    # usa um arquivo local
-    python scripts/load_airports.py --if-empty      # só carrega se o cadastro estiver vazio
+Usage:
+    python scripts/load_airports.py                 # downloads the public file
+    python scripts/load_airports.py airports.csv    # uses a local file
+    python scripts/load_airports.py --if-empty      # only loads if the list is empty
 
-Com ``--if-empty`` (usado pelo Docker Compose a cada subida), uma falha de download só gera
-um aviso: o sistema sobe assim mesmo, com os aeroportos que já tiver.
+With ``--if-empty`` (used by Docker Compose on every start), a download failure only prints a
+warning: the system starts anyway, with whatever airports it already has.
 """
 
 import sys
@@ -19,7 +19,7 @@ from app.airports.ourairports import download_csv, parse_airports, upsert_airpor
 from app.repositories import models as m
 from app.repositories.db import get_engine
 
-# O simulador grava uns poucos aeroportos; abaixo disso o cadastro é considerado vazio.
+# The simulator stores a handful of airports; below this the list counts as empty.
 MIN_LOADED = 100
 
 
@@ -30,7 +30,7 @@ def main(argv: list[str]) -> None:
         with Session(get_engine()) as session:
             total = session.scalar(select(func.count()).select_from(m.Airport)) or 0
         if total >= MIN_LOADED:
-            print(f"Cadastro já tem {total} aeroportos; nada a fazer.")
+            print(f"Airport list already has {total} airports; nothing to do.")
             return
     try:
         if argv:
@@ -40,12 +40,12 @@ def main(argv: list[str]) -> None:
     except OSError as exc:
         if not if_empty:
             raise
-        print(f"Aviso: não consegui baixar os aeroportos ({exc}). Seguindo sem eles.")
+        print(f"Warning: could not download the airports ({exc}). Continuing without them.")
         return
     airports = parse_airports(lines)
     with Session(get_engine()) as session:
         total = upsert_airports(session, airports)
-    print(f"{total} aeroportos grandes e médios gravados.")
+    print(f"{total} large and medium airports stored.")
 
 
 if __name__ == "__main__":

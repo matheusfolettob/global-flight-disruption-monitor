@@ -110,7 +110,7 @@ def test_candidate_change_ends_at_bilbao():
     assert candidates[-1] == "LEBB"
     switch = next(s for s in steps if s.event and s.event.candidate_airport_icao == "LEBB")
     assert switch.t < CANDIDATE_CHANGE.expected["provider_signal_t_min"]
-    assert any("candidato mudou" in r for r in switch.reasons)
+    assert any("candidate changed" in r for r in switch.reasons)
     possible = first(steps, lambda e: e.state == EventState.POSSIBLE)
     assert possible.t < CANDIDATE_CHANGE.expected["provider_signal_t_min"]
     final = steps[-1].event

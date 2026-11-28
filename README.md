@@ -1,77 +1,76 @@
 # Global Flight Disruption Monitor
 
-Aplicação para monitorar voos e identificar quando uma aeronave deixa de seguir o destino
-previsto (desvio para um aeroporto alternado ou retorno à origem), transformando dados de
-provedores externos em eventos normalizados e alertas operacionais num painel.
+Monitors flights and flags when an aircraft stops heading to its planned destination (a
+diversion to an alternate airport or a return to origin). It turns data from external
+providers into normalized events and operational alerts on a dashboard.
 
-> **Princípio central:** distinguir claramente uma diversão *possível/inferida* de uma
-> diversão *confirmada*. Um aeroporto alternativo inferido é sempre exibido como
-> "destino estimado", nunca como fato.
+> **Core principle:** always tell a *possible/inferred* diversion apart from a *confirmed*
+> one. An inferred alternate airport is always shown as "estimated", never as fact.
 
-## Escopo do MVP
+## MVP scope
 
-- Uso pessoal, rodando localmente; orçamento de até US$ 20/mês ([decisões](docs/decisoes.md)).
-- Ingestão periódica (a cada 15 min) a partir de um provedor ou do simulador.
-- Normalização para um modelo canônico interno, independente de fornecedor.
-- Detecção de diversões possíveis e confirmadas, com evidências e grau de confiança.
-- Um alerta por ocorrência, atualizado de forma idempotente:
-  **Possível → Confirmada → Pouso detectado → Encerrada** (30 min após o horário real do pouso).
-- Persistência do evento e do histórico; dashboard com alertas ativos e histórico.
+- Personal use, running locally; budget up to US$ 20/month ([decisions](docs/decisions.md)).
+- Periodic ingestion (every 15 min) from a provider or from the simulator.
+- Normalization into an internal canonical model, independent of any vendor.
+- Detection of possible and confirmed diversions, with evidence and a confidence level.
+- One alert per occurrence, updated idempotently:
+  **Possible → Confirmed → Landed → Closed** (30 min after the actual landing time).
+- Events and their history are stored; the dashboard shows active alerts and history.
 
-Detalhes completos em [`docs/`](docs/README.md). Decisões tomadas: [`docs/decisoes.md`](docs/decisoes.md).
+Full details in [`docs/`](docs/README.md). Decisions made so far: [`docs/decisions.md`](docs/decisions.md).
 
 ## Stack
 
-| Camada | Tecnologia |
+| Layer | Technology |
 | --- | --- |
 | Backend/API | Python 3.12 + FastAPI |
 | Interface | Streamlit |
-| Banco | PostgreSQL + SQLAlchemy + Alembic |
-| Validação | Pydantic |
+| Database | PostgreSQL + SQLAlchemy + Alembic |
+| Validation | Pydantic |
 | HTTP | HTTPX |
-| Agendamento | APScheduler |
-| Ambiente local | Docker + Docker Compose |
-| Testes | Pytest (+ Ruff para lint) |
+| Scheduling | APScheduler |
+| Local environment | Docker + Docker Compose |
+| Tests | Pytest (+ Ruff for lint) |
 
-Arquitetura: monólito modular em containers; evolução futura para AWS
-(EC2, RDS, S3, CloudWatch, Secrets Manager) sem reescrever a lógica central.
+Architecture: a modular monolith in containers, able to move to AWS later (EC2, RDS, S3,
+CloudWatch, Secrets Manager) without rewriting the core logic.
 
-## Estrutura
+## Layout
 
 ```
 app/
-├── api/           # FastAPI e rotas
-├── core/          # configuração, logging e utilitários
-├── domain/        # modelo canônico e regras de domínio
-├── providers/     # adapters de provedores e simulador
-├── ingestion/     # coleta e agendamento (worker)
-├── detection/     # regras e inferência de diversões
-├── alerts/        # ciclo de vida dos alertas e idempotência
-├── repositories/  # persistência
-└── dashboard/     # interface Streamlit
+├── api/           # FastAPI and routes
+├── core/          # configuration, logging and utilities
+├── domain/        # canonical model and domain rules
+├── providers/     # provider adapters and the simulator
+├── ingestion/     # collection and scheduling (worker)
+├── detection/     # diversion rules and inference
+├── alerts/        # alert lifecycle and idempotency
+├── repositories/  # persistence
+└── dashboard/     # Streamlit interface
 migrations/        # Alembic
 tests/             # Pytest
-docs/              # documentação do projeto
-scripts/           # utilitários
+docs/              # project documentation
+scripts/           # utilities
 ```
 
-## Como rodar
+## How to run
 
-### No Mac, com um comando
+### On a Mac, with one command
 
-Com o Docker Desktop aberto:
+With Docker Desktop open:
 
 ```bash
-scripts/start.sh   # sobe banco, worker, API e painel
-scripts/stop.sh    # para tudo; os dados ficam guardados
+scripts/start.sh   # starts the database, worker, API and dashboard
+scripts/stop.sh    # stops everything; data is kept
 ```
 
-- Painel: http://localhost:8501
-- API: http://localhost:8000/health (documentação interativa em `/docs`)
+- Dashboard: http://localhost:8501
+- API: http://localhost:8000/health (interactive docs at `/docs`)
 
-Passo a passo em [docs/rodar-localmente.md](docs/rodar-localmente.md).
+Step by step in [docs/running-locally.md](docs/running-locally.md).
 
-### Localmente (sem Docker)
+### Locally (without Docker)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -79,29 +78,30 @@ pip install -e ".[dev]"
 uvicorn app.api.main:app --reload
 ```
 
-### Banco e migrações
+### Database and migrations
 
 ```bash
-alembic upgrade head   # usa DATABASE_URL
+alembic upgrade head   # uses DATABASE_URL
 ```
 
-No Docker Compose, o serviço `migrate` aplica as migrações e carrega os aeroportos a cada subida.
+In Docker Compose, the `migrate` service applies the migrations and loads the airports on
+every start.
 
-### Testes e lint
+### Tests and lint
 
-O projeto roda sem GitHub Actions ([D6](docs/decisoes.md)). Antes de abrir um PR:
+The project runs without GitHub Actions ([D6](docs/decisions.md)). Before opening a PR:
 
 ```bash
 scripts/check.sh
 ```
 
-O script roda `ruff check`, `ruff format --check` e `pytest`. Os testes de schema precisam de um
-banco descartável em `TEST_DATABASE_URL`; sem ele, são pulados (o script avisa).
+The script runs `ruff check`, `ruff format --check` and `pytest`. The schema tests need a
+disposable database in `TEST_DATABASE_URL`; without it they are skipped (the script says so).
 
 ## Status
 
-Em construção, por etapas pequenas. Veja o [roadmap](docs/roadmap.md).
+Being built in small steps. See the [roadmap](docs/roadmap.md) and the [scopes](docs/scopes.md).
 
-Nenhum provedor de dados foi escolhido ainda (FlightAware e Flightradar24 são candidatos).
-Até lá, todo o desenvolvimento usa um adapter de simulação; nenhuma capacidade de API externa
-é presumida.
+Data providers (D1): Flightradar24 Explorer is the main source, and AeroAPI Personal is used to
+cross-check. The simulator runs everything without credentials; no external API capability is
+assumed.
