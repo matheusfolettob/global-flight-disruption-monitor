@@ -1,14 +1,19 @@
-"""API do painel (FastAPI). Só leitura: quem grava é o worker."""
+"""Dashboard API (FastAPI). Read-only: the worker is the only writer.
+
+Also serves the dashboard itself (static files in ``app/web``) at ``/``.
+"""
 
 import uuid
 from datetime import date
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app import __version__
-from app.api.schemas import AlertDetail, AlertItem, Summary
+from app.api.schemas import AlertDetail, AlertItem, LiveFlight, PositionOut, Summary
 from app.core.logging import setup_logging
 from app.domain.enums import AlertStatus
 from app.repositories import queries
@@ -19,6 +24,7 @@ setup_logging()
 app = FastAPI(title="Global Flight Disruption Monitor", version=__version__)
 
 SessionDep = Annotated[Session, Depends(get_session)]
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 @app.get("/health")
@@ -28,7 +34,7 @@ def health() -> dict[str, str]:
 
 @app.get("/summary")
 def summary(session: SessionDep) -> Summary:
-    """Contadores do topo do painel: voos acompanhados, alertas ativos e último ciclo."""
+    """Header counters: tracked flights, active alerts and last cycle."""
     return queries.summary(session)
 
 
@@ -41,14 +47,32 @@ def list_alerts(
     date_to: date | None = None,
     limit: Annotated[int, Query(ge=1, le=2000)] = 500,
 ) -> list[AlertItem]:
-    """Alertas ativos (``status=active``) ou histórico (``status=closed``), com filtros (Q21)."""
+    """Active alerts (``status=active``) or history (``status=closed``), with filters (Q21)."""
     return queries.list_alerts(session, status, airline, date_from, date_to, limit)
 
 
 @app.get("/alerts/{alert_id}")
 def get_alert(alert_id: uuid.UUID, session: SessionDep) -> AlertDetail:
-    """Detalhe do alerta: trilha, linha do tempo e evidências."""
+    """Alert detail: track, timeline and evidence."""
     detail = queries.get_alert(session, alert_id)
     if detail is None:
-        raise HTTPException(status_code=404, detail="alerta não encontrado")
+        raise HTTPException(status_code=404, detail="alert not found")
     return detail
+
+
+@app.get("/flights/live")
+def live_flights(
+    session: SessionDep, max_age_minutes: Annotated[int, Query(ge=1, le=360)] = 45
+) -> list[LiveFlight]:
+    """Every tracked flight that is airborne, with its latest position (dashboard map)."""
+    return queries.live_flights(session, max_age_minutes)
+
+
+@app.get("/flights/{flight_id}/track")
+def flight_track(flight_id: uuid.UUID, session: SessionDep) -> list[PositionOut]:
+    """All stored positions of a flight, oldest first (path of a flight without an alert)."""
+    return queries.flight_track(session, flight_id)
+
+
+# Must come last: the dashboard answers every path the API routes above don't.
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="dashboard")

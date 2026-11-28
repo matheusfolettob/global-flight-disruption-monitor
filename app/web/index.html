@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Global Flight Disruption Monitor</title>
+<script>
+  // Apply the saved theme before first paint (no flash). Dark is the default.
+  try { if (localStorage.getItem("theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='8' fill='%230F1829'/%3E%3Cpath d='M7 24 C 12 16, 16 15, 19 20' fill='none' stroke='%2339C4D6' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='19' cy='20' r='3.2' fill='none' stroke='%23F5C542' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="8" fill="var(--panel-2)" stroke="var(--line-2)"/><path d="M7 24 C 12 10, 20 8, 27 12" fill="none" stroke="var(--faint)" stroke-width="1.6" stroke-dasharray="2 3"/><path d="M7 24 C 12 16, 16 15, 19 20" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/><circle cx="19" cy="20" r="3" fill="none" stroke="var(--possible)" stroke-width="1.8" stroke-dasharray="2 1.6"/></svg>
+      <div><h1>Global Flight Disruption Monitor</h1><small id="sub">REFRESHES EVERY MINUTE</small></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="right">
+      <div class="clock"><b id="clock">--:--Z</b><span>UTC time</span></div>
+      <button class="theme" id="theme" aria-label="Switch between dark and light mode" title="Dark / light mode"></button>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-live" aria-selected="true">Live</button>
+        <button role="tab" id="tab-hist" aria-selected="false">History</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main" id="view-live">
+    <section class="mapwrap" id="map">
+      <div class="chips" role="group" aria-label="Map filter">
+        <button class="chip" id="c-all" aria-pressed="true">All airborne <b id="n-all">0</b></button>
+        <button class="chip" id="c-alert" aria-pressed="false">With alert only <b id="n-alert">0</b></button>
+      </div>
+      <div class="maptools"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit to view" title="Fit to view">⤢</button></div>
+      <div class="legend">
+        <span><i class="sw" style="--c:var(--plane)"></i>Airborne, normal</span>
+        <span><i class="sw" style="--c:var(--possible)"></i>Possible</span>
+        <span><i class="sw" style="--c:var(--confirmed)"></i>Confirmed</span>
+        <span><i class="sw" style="--c:var(--landed)"></i>Landed</span>
+        <span><i class="lg"></i>Track</span><span><i class="dot est"></i>Estimated airport</span>
+      </div>
+      <div class="popup" id="popup" hidden></div>
+      <div class="err" id="err" hidden></div>
+    </section>
+    <aside class="panel center" id="center"><div class="empty">Loading…</div></aside>
+  </main>
+
+  <main class="apage" id="view-alert" hidden>
+    <div class="ahead" id="ahead"></div>
+    <div class="agrid" id="agrid"><aside class="panel" id="adetail"></aside></div>
+  </main>
+
+  <main class="main" id="view-hist" hidden>
+    <section class="panel hist">
+      <div class="ch"><h2>Diversion history</h2><span id="hcount"></span></div>
+      <form class="filters" id="hf">
+        <label for="f-from">From<input type="date" id="f-from"></label>
+        <label for="f-to">To<input type="date" id="f-to"></label>
+        <label for="f-air">Airline<input id="f-air" placeholder="VY" maxlength="3" size="5"></label>
+      </form>
+      <div class="tablewrap scroll"><table><thead><tr><th>Date</th><th>Flight</th><th>Planned route</th><th>Type</th><th>Landed at</th><th>Landing</th><th>Detected</th><th>Closed</th><th>Reason</th></tr></thead><tbody id="hbody"></tbody></table></div>
+    </section>
+  </main>
+</div>
+<script src="vendor/d3.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

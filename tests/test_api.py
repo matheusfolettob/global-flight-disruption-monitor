@@ -84,3 +84,33 @@ def test_history_filters(client):
 
 def test_unknown_alert_is_404(client):
     assert client.get("/alerts/00000000-0000-0000-0000-000000000000").status_code == 404
+
+
+def test_live_flights_show_airborne_flights_with_alert_state(client):
+    flights = client.get("/flights/live").json()
+    assert flights, "deveria haver voos no ar em t=45"
+    assert all(f["position"]["on_ground"] is not True for f in flights)
+    numbers = [f["flight_number"] for f in flights]
+    assert len(numbers) == len(set(numbers)), "um ponto por voo"
+    by_number = {f["flight_number"]: f for f in flights}
+    diversion = by_number.get(DIVERSION.flight_number)
+    if diversion is not None:
+        assert diversion["alert_state"] == "confirmed"
+        assert diversion["alert_id"] is not None
+    assert any(f["alert_id"] is None for f in flights)
+
+
+def test_flight_track_returns_positions_oldest_first(client):
+    flight = client.get("/flights/live").json()[0]
+    track = client.get(f"/flights/{flight['flight_id']}/track").json()
+    assert len(track) > 1
+    times = [p["observed_at"] for p in track]
+    assert times == sorted(times)
+
+
+def test_dashboard_is_served_at_root(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "Global Flight Disruption Monitor" in page.text
+    assert client.get("/app.js").status_code == 200
+    assert client.get("/health").json()["status"] == "ok"

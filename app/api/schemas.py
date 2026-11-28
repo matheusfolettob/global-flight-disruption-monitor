@@ -1,4 +1,4 @@
-"""Formato das respostas da API do painel. Horários em UTC (D23)."""
+"""Dashboard API response shapes. All times are UTC (D23)."""
 
 import uuid
 from datetime import date, datetime
@@ -20,11 +20,13 @@ class PositionOut(BaseModel):
     longitude: float
     altitude_ft: int | None
     on_ground: bool | None
+    ground_speed_kt: int | None = None
+    heading_deg: int | None = None
 
 
 class Summary(BaseModel):
     flights_tracked: int
-    """Voos que o último ciclo recebeu do provedor (contador do painel, Q20)."""
+    """Flights the last cycle received from the provider (dashboard counter, Q20)."""
     active_alerts: int
     last_cycle_at: datetime | None
     last_cycle_status: str | None
@@ -42,7 +44,7 @@ class AlertItem(BaseModel):
     planned_destination: AirportOut | None
     candidate_airport: AirportOut | None
     candidate_confirmed: bool
-    """Falso quando o aeroporto é só estimado pela trajetória: nunca exibir como confirmado."""
+    """False when the airport is only estimated from the trajectory: never show it as confirmed."""
     confidence: float | None
     confidence_band: str | None
     actual_landing_airport: AirportOut | None
@@ -53,7 +55,7 @@ class AlertItem(BaseModel):
     closed_at: datetime | None
     closure_reason: str | None
     last_data_at: datetime | None
-    """Último dado recebido do voo; o painel mostra 'atualizado há X min' (Q18)."""
+    """Latest data received for the flight; the dashboard shows 'updated X min ago' (Q18)."""
     position: PositionOut | None
 
 
@@ -79,3 +81,17 @@ class AlertDetail(AlertItem):
     track: list[PositionOut]
     timeline: list[StateChangeOut]
     evidence: list[EvidenceOut]
+
+
+class LiveFlight(BaseModel):
+    """A flight that is airborne in its latest data, for the dashboard map (all tracked flights)."""
+
+    flight_id: uuid.UUID
+    airline_code: str
+    flight_number: str
+    origin: AirportOut
+    planned_destination: AirportOut | None
+    position: PositionOut
+    alert_id: uuid.UUID | None
+    """The flight's active alert, if any; the map colors the plane by the alert's phase."""
+    alert_state: str | None
