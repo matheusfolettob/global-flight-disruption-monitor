@@ -1,23 +1,25 @@
-# Documentação
+# Documentation
 
-| # | Documento | Situação |
+| # | Document | Status |
 | --- | --- | --- |
-| — | [Arquivo mestre do projeto](referencias/arquivo-do-projeto.html) (abra no navegador) | Versão consolidada de 28/11/2026 |
-| 01 | Project Charter | Consolidado no arquivo mestre |
-| 02 | Requisitos funcionais e não funcionais | Consolidado no arquivo mestre |
-| 03 | Regras de negócio e detecção de eventos ([camada técnica](03-regras-de-deteccao.md)) | Regras implementadas; thresholds provisórios |
-| 04 | Arquitetura e desenho técnico | Consolidado no arquivo mestre |
-| 05 | [Database Design & Data Modeling](05-database-design.md) | Versão inicial implementada |
-| 06 | Data Engineering & Pipelines | Pendente |
-| 07 | Dashboard & Product Interface | Pendente |
-| 08 | Docker & Local Infrastructure | Pendente |
-| 09 | AWS Deployment | Pendente |
-| 10 | Testing, Observability & Production Readiness | Pendente |
+| — | [Project master file](referencias/arquivo-do-projeto.html) (open in a browser, in Portuguese) | Consolidated version of 2026-11-28 |
+| 01 | Project Charter | Consolidated in the master file |
+| 02 | Functional and non-functional requirements | Consolidated in the master file |
+| 03 | Business rules and event detection ([technical layer](03-detection-rules.md)) | Rules implemented; thresholds provisional |
+| 04 | Architecture and technical design | Consolidated in the master file |
+| 05 | [Database Design & Data Modeling](05-database-design.md) | Initial version implemented |
+| 06 | Data Engineering & Pipelines | Pending |
+| 07 | Dashboard & Product Interface | Pending |
+| 08 | Docker & Local Infrastructure | Pending |
+| 09 | AWS Deployment | Pending |
+| 10 | Testing, Observability & Production Readiness | Pending |
 
-Plano de implementação: [roadmap.md](roadmap.md). Escopos do MVP local, em pacotes com fluxograma: [escopos.md](escopos.md). Decisões do Matheus: [decisoes.md](decisoes.md).
+Implementation plan: [roadmap.md](roadmap.md). Local MVP scopes, as packages with a flowchart
+each: [scopes.md](scopes.md). Matheus's decisions: [decisions.md](decisions.md).
 
-Como rodar no Mac: [rodar-localmente.md](rodar-localmente.md). Telas do painel: [telas-do-painel.md](telas-do-painel.md).
+How to run on a Mac: [running-locally.md](running-locally.md). Dashboard screens:
+[dashboard-screens.md](dashboard-screens.md).
 
-Simulador de provedor e cenários de teste: [simulador.md](simulador.md).
+Provider simulator and test scenarios: [simulator.md](simulator.md).
 
-Ao alterar uma decisão arquitetural, atualize a documentação no mesmo pull request.
+When an architecture decision changes, update the documentation in the same pull request.
