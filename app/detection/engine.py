@@ -80,9 +80,9 @@ def evaluate(
     )
     track = sorted(track, key=lambda p: p.observed_at)
 
-    observed = _provider_candidate(snapshot, planned)
+    observed = _provider_candidate(snapshot, planned, airports)
     inferred = None if observed else _trajectory_candidate(track, airports, origin, planned, config)
-    landing = _reported_landing(snapshot)  # D15: pouso e horário real só do provedor
+    landing = _reported_landing(snapshot, airports)  # D15: pouso e horário real só do provedor
     ground = _ground_contact(track, airports, config)
 
     event = current
@@ -101,7 +101,9 @@ def evaluate(
                 closure_reason=ClosureReason.DISMISSED,
                 evidence=(*event.evidence, evidence),
             )
-            reasons.append(f"pousou no destino planejado {planned}; evento descartado")
+            reasons.append(
+                f"landed at the planned destination {_code(planned, airports)}; event dismissed"
+            )
             return DetectionResult(event, changed=True, reasons=tuple(reasons))
         if event is None or event.state not in (EventState.CONFIRMED, EventState.LANDED):
             return DetectionResult(event, changed=False)
@@ -115,7 +117,7 @@ def evaluate(
     candidate = observed or on_ground or inferred
 
     if candidate is not None:
-        event, why = _apply_candidate(event, candidate, snapshot, origin, planned, now)
+        event, why = _apply_candidate(event, candidate, snapshot, origin, planned, now, airports)
         reasons.extend(why)
 
     if (
@@ -132,7 +134,7 @@ def evaluate(
             actual_landing_source=ValueSource.OBSERVED,
             evidence=_add_evidence(event.evidence, landing.evidence),
         )
-        reasons.append(f"pouso em {landing.icao} às {landing.at.isoformat()}")
+        reasons.append(f"landed at {_code(landing.icao, airports)} at {landing.at.isoformat()}")
 
     if (
         event is not None
@@ -146,7 +148,7 @@ def evaluate(
             closed_at=alert_closes_at(event.actual_landing_at, post_landing_window_minutes),
             closure_reason=ClosureReason.POST_LANDING_WINDOW_ELAPSED,
         )
-        reasons.append("janela pós-pouso encerrada")
+        reasons.append("post-landing window elapsed")
 
     return DetectionResult(event, changed=event != current, reasons=tuple(reasons))
 
@@ -154,7 +156,9 @@ def evaluate(
 # --- Regras -------------------------------------------------------------------------
 
 
-def _provider_candidate(snapshot: FlightSnapshot, planned: str | None) -> _Candidate | None:
+def _provider_candidate(
+    snapshot: FlightSnapshot, planned: str | None, airports: dict[str, Airport]
+) -> _Candidate | None:
     reported = snapshot.reported_destination_icao
     arrival = snapshot.actual_arrival_icao
     when = snapshot.observed_at
@@ -169,7 +173,7 @@ def _provider_candidate(snapshot: FlightSnapshot, planned: str | None) -> _Candi
                     kind=EvidenceKind.PROVIDER_DIVERSION_STATUS,
                     source=ValueSource.OBSERVED,
                     observed_at=when,
-                    description=f"Provedor informa diversão para {icao}",
+                    description=f"Provider reports a diversion to {_code(icao, airports)}",
                     airport_icao=icao,
                     details={"provider_status_raw": snapshot.provider_status_raw},
                 ),
@@ -184,7 +188,10 @@ def _provider_candidate(snapshot: FlightSnapshot, planned: str | None) -> _Candi
                     kind=EvidenceKind.PROVIDER_DESTINATION_CHANGE,
                     source=ValueSource.OBSERVED,
                     observed_at=when,
-                    description=f"Provedor informa destino {icao} (planejado: {planned})",
+                    description=(
+                        f"Provider reports destination {_code(icao, airports)} "
+                        f"(planned: {_code(planned, airports)})"
+                    ),
                     airport_icao=icao,
                 ),
             )
@@ -260,8 +267,9 @@ def _trajectory_candidate(
             source=ValueSource.INFERRED,
             observed_at=last.observed_at,
             description=(
-                f"Afastou-se {receded:.0f} nm de {planned} em {config.trend_window_minutes} min, "
-                f"rumo alinhado com {airport.icao_code} (desvio de {offset:.0f}°)"
+                f"Moved {receded:.0f} nm away from {_code(planned, airports)} in "
+                f"{config.trend_window_minutes} min, heading lined up with "
+                f"{_code(airport.icao_code, airports)} ({offset:.0f}° off)"
             ),
             airport_icao=airport.icao_code,
             details={"receded_nm": round(receded, 1), "bearing_offset_deg": round(offset, 1)},
@@ -269,7 +277,7 @@ def _trajectory_candidate(
     )
 
 
-def _reported_landing(snapshot: FlightSnapshot) -> _Landing | None:
+def _reported_landing(snapshot: FlightSnapshot, airports: dict[str, Airport]) -> _Landing | None:
     """Pouso informado pelo provedor (única fonte aceita para o horário real, D15)."""
     if not (snapshot.actual_arrival_icao and snapshot.actual_arrival_at):
         return None
@@ -281,7 +289,9 @@ def _reported_landing(snapshot: FlightSnapshot) -> _Landing | None:
             kind=EvidenceKind.LANDING_REPORTED,
             source=ValueSource.OBSERVED,
             observed_at=snapshot.observed_at,
-            description=f"Provedor informa pouso em {snapshot.actual_arrival_icao}",
+            description=(
+                f"Provider reports landing at {_code(snapshot.actual_arrival_icao, airports)}"
+            ),
             airport_icao=snapshot.actual_arrival_icao,
         ),
     )
@@ -327,8 +337,8 @@ def _ground_contact(
                     source=ValueSource.OBSERVED,
                     observed_at=touchdown.observed_at,
                     description=(
-                        f"Aeronave no solo junto a {airport.icao_code} pelas posições "
-                        "(horário real do pouso aguarda o provedor)"
+                        f"Aircraft on the ground at {_code(airport.icao_code, airports)} per the "
+                        "positions (actual landing time awaits the provider)"
                     ),
                     airport_icao=airport.icao_code,
                 ),
@@ -357,7 +367,7 @@ def expire_stale(
     return DetectionResult(
         closed,
         changed=True,
-        reasons=(f"sem pouso informado {timeout_minutes} min após o último dado",),
+        reasons=(f"no landing reported {timeout_minutes} min after the last data",),
     )
 
 
@@ -371,6 +381,7 @@ def _apply_candidate(
     origin: str,
     planned: str | None,
     now: datetime,
+    airports: dict[str, Airport],
 ) -> tuple[FlightEvent, list[str]]:
     event_type = EventType.RETURN_TO_ORIGIN if candidate.icao == origin else EventType.DIVERSION
     target_state = (
@@ -396,8 +407,9 @@ def _apply_candidate(
             provider_signal_received_at=snapshot.received_at if is_provider_signal else None,
             evidence=(candidate.evidence,),
         )
-        label = "confirmada" if target_state == EventState.CONFIRMED else "possível"
-        return event, [f"diversão {label}: candidato {candidate.icao} ({candidate.source})"]
+        label = "confirmed" if target_state == EventState.CONFIRMED else "possible"
+        where = _code(candidate.icao, airports)
+        return event, [f"{label} diversion: candidate {where} ({candidate.source})"]
 
     updates: dict = {}
     reasons: list[str] = []
@@ -408,7 +420,8 @@ def _apply_candidate(
     ):
         if candidate.icao != event.candidate_airport_icao:
             reasons.append(
-                f"candidato mudou de {event.candidate_airport_icao} para {candidate.icao}"
+                f"candidate changed from {_code(event.candidate_airport_icao, airports)} "
+                f"to {_code(candidate.icao, airports)}"
             )
         updates.update(
             candidate_airport_icao=candidate.icao,
@@ -421,7 +434,7 @@ def _apply_candidate(
     if target_state == EventState.CONFIRMED and event.confirmed_at is None:
         # Também vale quando a confirmação chega depois do pouso (estado já 'landed').
         updates.update(confirmed_at=now)
-        reasons.append("diversão confirmada pelo provedor")
+        reasons.append("diversion confirmed")
     if is_provider_signal and event.provider_signal_observed_at is None:
         updates.update(
             provider_signal_observed_at=snapshot.observed_at,
@@ -431,6 +444,14 @@ def _apply_candidate(
     if new_evidence != event.evidence:
         updates.update(evidence=new_evidence)
     return (_update(event, **updates) if updates else event), reasons
+
+
+def _code(icao: str | None, airports: dict[str, Airport]) -> str:
+    """Code shown to people: IATA (BCN), with ICAO only when the airport has no IATA."""
+    if icao is None:
+        return "?"
+    airport = airports.get(icao)
+    return airport.iata_code if airport and airport.iata_code else icao
 
 
 def _add_evidence(existing: tuple[Evidence, ...], new: Evidence) -> tuple[Evidence, ...]:

@@ -94,7 +94,7 @@ def run_cycle(
     except ProviderError as exc:
         logger.exception("Falha ao consultar o provedor %s", provider.code)
         snapshots = []
-        result.errors.append(f"provedor: {exc}")
+        result.errors.append(f"provider: {exc}")
     result.snapshots_received = len(snapshots)
     budget = _TrackBudget(settings.max_tracks_per_cycle)
 
@@ -260,7 +260,7 @@ def _upsert_flight(
 ) -> uuid.UUID:
     origin_id = airports.id(s.key.origin_icao)
     if origin_id is None:
-        raise ValueError(f"aeroporto de origem {s.key.origin_icao} fora do cadastro")
+        raise ValueError(f"origin airport {s.key.origin_icao} is not in the airport list")
     session.execute(
         insert(m.Flight)
         .values(
@@ -513,7 +513,7 @@ def _save_event(
                 candidate_airport_id=row.candidate_airport_id,
                 candidate_airport_source=row.candidate_airport_source,
                 confidence=row.confidence,
-                reason="; ".join(reasons) or "atualização do evento",
+                reason="; ".join(reasons) or "event updated",
             )
         )
     _sync_alert(session, row, now, settings.post_landing_window_minutes)

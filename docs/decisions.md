@@ -87,4 +87,6 @@ and in the Master Document. The ones that affect the code so far:
   in English (11/28).
 - **Codes on screen:** never mix IATA and ICAO. Everything shown (API, dashboard, docs,
   messages) uses IATA: BCN, MAD, VY 9600. ICAO stays internal (storage, provider queries,
-  `MONITORED_AIRLINES=VLG`).
+  `MONITORED_AIRLINES=VLG`). The API fields keep ICAO and the dashboard converts (VLG → VY);
+  the texts the engine writes (reasons and evidence) already use IATA, with ICAO only as a
+  fallback for an airport without IATA.
