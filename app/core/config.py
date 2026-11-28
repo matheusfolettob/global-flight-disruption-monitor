@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,6 +24,9 @@ class Settings(BaseSettings):
 
     # Chaves dos provedores reais (D1). Ficam só no .env, nunca no Git.
     fr24_api_token: SecretStr | None = None
+    # sandbox: token de sandbox do FR24, dados fixos e sem custo, para validar a integração.
+    # production: dados reais, consome créditos do plano Explorer.
+    fr24_env: Literal["sandbox", "production"] = "sandbox"
     aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o

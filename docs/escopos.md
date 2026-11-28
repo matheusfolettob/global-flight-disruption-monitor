@@ -109,7 +109,8 @@ flowchart TD
     B --> F[Conta os créditos gastos no ciclo]
 ```
 
-**Entrega:** o adapter com `PROVIDER=flightradar24`. Os testes usam respostas gravadas, sem
+**Entrega:** o adapter com `PROVIDER=flightradar24`. Primeiro ele é validado com o token de
+sandbox (`FR24_ENV=sandbox`: dados fixos, sem custo) e só depois roda em produção. Os testes usam respostas gravadas, sem
 chamar a API. **Atenção:** o Flightradar24 não tem um aviso explícito de diversão; o sinal vem
 do destino informado ser diferente do planejado (D9). Falta confirmar se esse campo muda
 durante o voo.
