@@ -32,6 +32,24 @@ voos são os cenários fictícios da Vueling do simulador.
 - `scripts/stop.sh` para tudo. Os dados ficam guardados para a próxima vez.
 - Com o Mac desligado ou dormindo não há coleta; essas lacunas são aceitas (Q14).
 
+## Modo demo do simulador
+
+No ritmo normal (ciclo a cada 15 min), o primeiro alerta simulado aparece uns 30 min depois
+de subir, e todos os cenários aparecem em cerca de 1 h. Para ver tudo em poucos minutos, ponha
+no `.env`:
+
+```
+SIMULATOR_HEAD_START_MINUTES=20
+POLLING_INTERVAL_MINUTES=1
+```
+
+Rode `scripts/stop.sh` e `scripts/start.sh`. O primeiro alerta aparece em uns 6 min, e todos
+aparecem em cerca de 16 min. Para voltar ao normal, ponha `0` e `15`.
+
+Para ver se a API está no ar, abra `localhost:8000/health`, que responde `{"status": "ok"}`. O
+estado do monitor fica em `localhost:8000/summary`: voos acompanhados, alertas ativos, horário
+e resultado do último ciclo.
+
 ## Usar o Flightradar24
 
 1. No `.env`, preencha `FR24_API_TOKEN` e deixe `FR24_ENV=sandbox`. O token de sandbox usa o mesmo endereço e

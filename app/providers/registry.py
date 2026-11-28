@@ -1,6 +1,6 @@
 """Escolha do provedor ativo a partir da configuração."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.core.config import Settings
 from app.providers.base import FlightDataProvider
@@ -10,6 +10,7 @@ from app.providers.simulator.provider import SimulatorProvider
 def build_provider(settings: Settings, now: datetime | None = None) -> FlightDataProvider:
     if settings.provider == "simulator":
         anchor = settings.simulator_anchor or (now or datetime.now(UTC))
+        anchor -= timedelta(minutes=settings.simulator_head_start_minutes)
         return SimulatorProvider(anchor=anchor)
     if settings.provider == "flightradar24":
         from app.providers.fr24.client import FR24Client

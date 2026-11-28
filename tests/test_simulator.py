@@ -175,3 +175,10 @@ def test_registry_requires_fr24_token():
     )
     assert provider.code == "flightradar24"
     assert provider.client.prefix == "/api"
+
+
+def test_registry_demo_head_start_moves_anchor_back():
+    provider = build_provider(
+        Settings(_env_file=None, simulator_anchor=ANCHOR, simulator_head_start_minutes=20)
+    )
+    assert provider.anchor == ANCHOR - timedelta(minutes=20)
