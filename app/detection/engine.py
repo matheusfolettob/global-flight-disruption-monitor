@@ -105,13 +105,13 @@ def evaluate(
         if event is None or event.state not in (EventState.CONFIRMED, EventState.LANDED):
             return DetectionResult(event, changed=False)
 
-    candidate = observed or inferred
-    if candidate is None and ground and ground.icao != planned:
-        # No solo junto a outro aeroporto, sem confirmação do provedor: forte indício,
-        # mas continua 'possible' e sem horário de pouso (D9, D15).
-        candidate = _Candidate(
-            ground.icao, ValueSource.INFERRED, config.ground_contact_confidence, ground.evidence
-        )
+    # D9: pouso observado pela trajetória em outro aeroporto também confirma a diversão.
+    # O aeroporto vem de posições observadas; o horário real do pouso continua só do
+    # provedor (D15), então o evento fica 'confirmed', não 'landed'.
+    on_ground = None
+    if ground and ground.icao != planned:
+        on_ground = _Candidate(ground.icao, ValueSource.OBSERVED, 1.0, ground.evidence)
+    candidate = observed or on_ground or inferred
 
     if candidate is not None:
         event, why = _apply_candidate(event, candidate, snapshot, origin, planned, now)
@@ -289,7 +289,7 @@ def _reported_landing(snapshot: FlightSnapshot) -> _Landing | None:
 def _ground_contact(
     track: list[FlightPosition], airports: dict[str, Airport], config: DetectionConfig
 ) -> _Landing | None:
-    """Aeronave no solo junto a um aeroporto, segundo a trajetória. Só evidência."""
+    """Aeronave no solo junto a um aeroporto, segundo as posições observadas (D9)."""
     if not track or not track[-1].on_ground:
         return None
     touchdown = track[-1]
@@ -307,14 +307,14 @@ def _ground_contact(
             return _Landing(
                 airport.icao_code,
                 touchdown.observed_at,
-                ValueSource.INFERRED,
+                ValueSource.OBSERVED,
                 Evidence(
                     kind=EvidenceKind.APPROACH_TO_AIRPORT,
-                    source=ValueSource.INFERRED,
+                    source=ValueSource.OBSERVED,
                     observed_at=touchdown.observed_at,
                     description=(
-                        f"Aeronave no solo junto a {airport.icao_code} pela trajetória "
-                        "(aguardando confirmação do provedor)"
+                        f"Aeronave no solo junto a {airport.icao_code} pelas posições "
+                        "(horário real do pouso aguarda o provedor)"
                     ),
                     airport_icao=airport.icao_code,
                 ),

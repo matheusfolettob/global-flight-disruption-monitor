@@ -23,7 +23,7 @@ registre a data.
 | # | Decisão | Escolha | Situação |
 | --- | --- | --- | --- |
 | D8 | O que dispara uma diversão possível | Critério moderado | Decidida |
-| D9 | O que confirma uma diversão | Sinal do provedor ou pouso informado pelo provedor em outro aeroporto | Decidida |
+| D9 | O que confirma uma diversão | Provedor OU pouso observado em outro aeroporto | Decidida |
 | D10 | Valores dos thresholds | Calibrar só depois de testar com dados reais | Decidida |
 | D11 | Como mostrar a confiança | Faixas baixa / média / alta | Decidida |
 | D12 | Retorno à origem no MVP | Sim, mesmo fluxo, com rótulo próprio | Decidida |
@@ -55,8 +55,12 @@ registre a data.
 
 - **D6:** o workflow `.github/workflows/ci.yml` foi removido. Antes de abrir um PR, rode
   `scripts/check.sh`.
-- **D9 e D15:** o motor não marca mais pouso pela trajetória. Aeronave no solo junto a outro
-  aeroporto vira só evidência; `landed` e o horário real do pouso vêm apenas do provedor.
+- **D9:** a diversão é confirmada pelo sinal do provedor ou quando as posições mostram a
+  aeronave no solo junto a outro aeroporto. Nesse segundo caso o evento vai para `confirmed`,
+  com o aeroporto `observed`.
+- **D15:** `landed` e o horário real do pouso vêm apenas do provedor. Um evento confirmado
+  pelo pouso observado fica `confirmed` até o provedor informar o pouso, ou até o encerramento
+  por falta de dados (D16).
 - **D11:** `app.domain.models.confidence_band()` converte a confiança em baixa, média ou alta.
 - **D12:** `return_to_origin` já é um tipo de evento próprio.
 - **D16:** `app.detection.engine.expire_stale()` encerra eventos sem pouso informado 3 horas

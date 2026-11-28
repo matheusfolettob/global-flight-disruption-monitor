@@ -29,5 +29,3 @@ class DetectionConfig:
 
     base_inferred_confidence: float = 0.5
     max_inferred_confidence: float = 0.85
-    ground_contact_confidence: float = 0.9
-    """Confiança quando a aeronave está no solo junto a outro aeroporto, sem confirmação."""

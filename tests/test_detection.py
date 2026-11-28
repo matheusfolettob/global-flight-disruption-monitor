@@ -127,17 +127,21 @@ def test_late_confirmation_detected_by_trajectory_and_closes_on_real_landing():
     assert possible.event.candidate_airport_icao == "SBKP"
     assert possible.event.candidate_airport_source == ValueSource.INFERRED
 
-    # D15: no solo em VCP, mas sem pouso informado, continua 'possible' e sem horário de pouso.
-    on_ground = next(s for s in steps if s.t == landing_t + 5)
-    assert on_ground.event.state == EventState.POSSIBLE
-    assert on_ground.event.actual_landing_at is None
-    assert any(e.kind.value == "approach_to_airport" for e in on_ground.event.evidence)
+    # D9: no solo em VCP pelas posições já confirma a diversão; D15: sem horário de pouso
+    # enquanto o provedor não informar.
+    confirmed = first(steps, lambda e: e.state == EventState.CONFIRMED)
+    assert landing_t <= confirmed.t < signal_t
+    assert confirmed.event.candidate_airport_icao == "SBKP"
+    assert confirmed.event.candidate_airport_source == ValueSource.OBSERVED
+    assert confirmed.event.actual_landing_at is None
+    assert confirmed.event.provider_signal_observed_at is None
+    assert any(e.kind.value == "approach_to_airport" for e in confirmed.event.evidence)
 
-    # D9: o provedor confirma depois do pouso; o evento já entra como 'landed'.
+    # O provedor informa o pouso depois; o evento passa a 'landed' com o horário real.
     at_signal = next(s for s in steps if s.t == signal_t)
     assert at_signal.event.state == EventState.LANDED
     assert at_signal.event.candidate_airport_source == ValueSource.OBSERVED
-    assert at_signal.event.confirmed_at == at(signal_t)
+    assert at_signal.event.confirmed_at == at(confirmed.t)
     assert at_signal.event.actual_landing_at == at(landing_t)
     assert at_signal.event.actual_landing_source == ValueSource.OBSERVED
     assert at_signal.event.provider_signal_observed_at == at(signal_t)

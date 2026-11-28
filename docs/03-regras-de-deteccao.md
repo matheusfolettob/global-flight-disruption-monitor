@@ -9,7 +9,8 @@ O motor olha cada voo a cada ciclo e responde três perguntas:
 
 1. **O voo está indo para outro aeroporto?** Primeiro confere se o provedor disse isso. Se não
    disse, olha a trajetória.
-2. **Para qual aeroporto?** Se o provedor informou, o aeroporto é *confirmado*. Se veio da
+2. **Para qual aeroporto?** Se o provedor informou, ou se as posições mostram o avião no solo
+   em outro aeroporto, o aeroporto é *confirmado*. Se veio da
    trajetória, é um *destino estimado*, com grau de confiança e a evidência que o sustenta.
 3. **Já pousou?** Registra onde e quando, segundo o provedor, e encerra o alerta 30 minutos
    depois do horário real do pouso. Se o provedor nunca informar o pouso, o alerta encerra
@@ -31,7 +32,7 @@ com a mesma entrada não muda nada, ou seja, é idempotente.
 | --- | --- | --- |
 | 1 | Provedor marca diversão (`provider_reports_diversion`) ou informa destino diferente do planejado | `confirmed`, candidato `observed`, confiança 1.0 (D9) |
 | 2 | Trajetória se afasta do destino planejado e está alinhada com outro aeroporto | `possible`, candidato `inferred`, confiança calculada |
-| 3 | Aeronave no solo junto a outro aeroporto, pela trajetória | Reforça `possible` (confiança 0.9), **sem** marcar pouso (D15) |
+| 3 | Aeronave no solo junto a outro aeroporto, pelas posições (pouso observado) | `confirmed`, candidato `observed`, confiança 1.0 (D9), **sem** marcar pouso nem horário (D15) |
 | 4 | Provedor informa pouso fora do destino planejado | `landed`, com aeroporto e horário reais do provedor (D9, D15) |
 | 5 | Pouso no destino planejado de um evento só inferido | `closed`, motivo `dismissed` (D13, regra simples) |
 | 6 | Passaram `POST_LANDING_WINDOW_MINUTES` desde o horário real do pouso | `closed`, motivo `post_landing_window_elapsed` |
@@ -62,7 +63,8 @@ teto em `max_inferred_confidence`.
 
 - **Estados não regridem:** `possible → confirmed → landed → closed`.
 - **Um candidato inferido nunca substitui um informado pelo provedor.**
-- **Pouso e horário real só do provedor** (D15). A trajetória no solo é evidência, não pouso.
+- **Pouso e horário real só do provedor** (D15). A aeronave no solo junto a outro aeroporto
+  confirma a diversão (D9), mas não define o pouso nem o horário.
 - **Confirmação tardia:** se o provedor confirma depois do pouso, o evento ganha `confirmed_at`
   e o primeiro sinal do provedor (`provider_signal_*`), sem mudar o horário de encerramento,
   que continua contado a partir do pouso real.
@@ -80,7 +82,7 @@ Avaliando a cada minuto (`tests/test_detection.py`):
 | Desvio para alternado | t=44 (pelo provedor) | t=44 | t=80 (pouso t=50 + 30) |
 | Retorno à origem | t=26, possível (trajetória) | t=33 | t=76 |
 | Troca de alternado | t=66, SBKP inferido; muda para SBCF em t=84 | t=100 | t=148 (pouso t=118 + 30) |
-| Confirmação tardia | t=49, SBKP inferido; no solo em t=56 continua `possible` | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
+| Confirmação tardia | t=49, SBKP inferido; no solo em t=56 vira `confirmed` (D9) | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
 
 Com polling de 15 minutos, os testes confirmam que todos chegam ao mesmo resultado final
 (aeroporto, tipo e horário de encerramento) e que os cenários sem diversão continuam sem
