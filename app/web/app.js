@@ -106,9 +106,13 @@ function credits(s) {
   const used = s.fr24_credits_24h, cap = s.fr24_credit_cap;
   const pct = cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
   const level = pct == null ? "" : pct >= 100 ? "full" : pct >= 80 ? "high" : "";
-  return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the cap" : ""}">
+  // Month usage against the plan allowance, only if the API sends it.
+  const month = s.fr24_credits_month, allowance = s.fr24_monthly_allowance;
+  const mpct = month != null && allowance ? Math.round((month / allowance) * 100) : null;
+  return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the daily cap" : ""}">
     <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
-    ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}</div>`;
+    ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}
+    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">month ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}</div>`;
 }
 
 // ---------------------------------------------------------------- alert center
@@ -490,6 +494,10 @@ window.addEventListener("hashchange", route);
 const today = new Date();
 $("f-to").value = today.toISOString().slice(0, 10);
 $("f-from").value = new Date(today - 7 * 86400000).toISOString().slice(0, 10);
+// FR24 data is kept for 30 days at most, so the history can't go further back.
+const oldest = new Date(today - 30 * 86400000).toISOString().slice(0, 10);
+for (const id of ["f-from", "f-to"]) { $(id).min = oldest; $(id).max = $("f-to").value; }
+$("f-from").addEventListener("change", () => { if ($("f-from").value < oldest) $("f-from").value = oldest; });
 
 route();
 fetch("europe.json")
