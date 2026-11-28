@@ -44,6 +44,10 @@
         <span><i class="sw" style="--c:var(--landed)"></i>Landed</span>
         <span><i class="lg"></i>Track</span><span><i class="dot est"></i>Estimated airport</span>
       </div>
+      <div class="nolive" id="nolive" hidden>
+        <b>No live positions</b>
+        <span>The provider isn't sending live positions in this collection mode, so planes can't be drawn. Alerts still come in on the right.</span>
+      </div>
       <div class="popup" id="popup" hidden></div>
       <div class="err" id="err" hidden></div>
     </section>
@@ -62,11 +66,23 @@
         <label for="f-from">From<input type="date" id="f-from"></label>
         <label for="f-to">To<input type="date" id="f-to"></label>
         <label for="f-air">Airline<input id="f-air" placeholder="VY" maxlength="3" size="5"></label>
+        <label for="f-method" id="f-method-wrap" hidden>Method<select id="f-method"><option value="">All</option></select></label>
+        <span class="keep">Data is kept for 30 days.</span>
       </form>
-      <div class="tablewrap scroll"><table><thead><tr><th>Date</th><th>Flight</th><th>Planned route</th><th>Type</th><th>Landed at</th><th>Landing</th><th>Detected</th><th>Closed</th><th>Reason</th></tr></thead><tbody id="hbody"></tbody></table></div>
+      <div class="tablewrap scroll"><table><thead><tr><th>Date</th><th>Flight</th><th>Planned route</th><th>Type</th><th>Method</th><th>Landed at</th><th>Landing</th><th>Detected</th><th>Closed</th><th>Reason</th></tr></thead><tbody id="hbody"></tbody></table></div>
     </section>
   </main>
 </div>
+<dialog class="mdlg" id="mdlg" aria-labelledby="mdlg-t">
+  <form method="dialog" id="mform">
+    <h2 id="mdlg-t">Collection method</h2>
+    <p class="lead">How the monitor gets flight data. Each method tags the alerts it creates, so you can compare them later in History.</p>
+    <div class="mopts" id="mopts" role="radiogroup"></div>
+    <div class="mwarn" id="mwarn" hidden></div>
+    <p class="merr" id="merr" hidden></p>
+    <div class="mact"><button value="cancel" class="ghost" id="mcancel">Cancel</button><button value="ok" class="primary" id="mok" disabled>Switch</button></div>
+  </form>
+</dialog>
 <script src="vendor/d3.min.js"></script>
 <script src="app.js"></script>
 </body>

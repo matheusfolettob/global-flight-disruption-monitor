@@ -73,6 +73,7 @@ const S = {
   seen: null, // alert ids already seen; null until the first load
   newSince: new Map(), // id -> when it showed up
   fitted: false,
+  methods: null, // GET /collection-method, or null when the API doesn't have it
 };
 
 // ---------------------------------------------------------------- theme
@@ -95,10 +96,110 @@ function renderTop() {
   $("kpis").innerHTML = `
     <div class="kpi"><label>Tracked flights</label><b>${s.flights_tracked}</b></div>
     <div class="kpi alert"><label>Active alerts</label><b>${s.active_alerts}</b></div>
-    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>`;
+    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
   $("n-all").textContent = S.live.length;
   $("n-alert").textContent = S.live.filter((f) => f.alert_id).length;
 }
+
+// FR24 credits spent in the last 24 h against the daily cap (only when FR24 is the provider).
+function credits(s) {
+  if (s.fr24_credits_24h == null) return "";
+  const used = s.fr24_credits_24h, cap = s.fr24_credit_cap;
+  const pct = cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
+  const level = pct == null ? "" : pct >= 100 ? "full" : pct >= 80 ? "high" : "";
+  // Last 30 days against the monthly plan allowance, only if the API sends it.
+  const month = s.fr24_credits_month, allowance = s.fr24_monthly_allowance;
+  const mpct = month != null && allowance ? Math.round((month / allowance) * 100) : null;
+  return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the daily cap" : ""}">
+    <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
+    ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}
+    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}</div>`;
+}
+
+// OpenSky credits left today (resets 00:00 UTC). Positions pause below the reserve.
+function openskyKpi(s) {
+  if (s.opensky_daily_credits == null) return "";
+  const left = s.opensky_credits_remaining, total = s.opensky_daily_credits, reserve = s.opensky_credit_reserve || 0;
+  const pct = left == null ? null : Math.max(0, Math.min(100, Math.round((left / total) * 100)));
+  const level = left == null ? "" : left <= reserve ? "full" : pct <= 20 ? "high" : "";
+  const read = s.opensky_remaining_at ? `, read ${hm(s.opensky_remaining_at)}` : "";
+  return `<div class="kpi credits ${level}" title="OpenSky credits left today${read}. Resets at 00:00 UTC; positions pause below ${nf.format(reserve)}.">
+    <label>OpenSky left today</label><b>${left == null ? "—" : nf.format(left)}<em>/ ${nf.format(total)}</em></b>
+    ${pct == null ? `<small class="month">no call yet</small>` : `<i class="bar"><i style="width:${pct}%"></i></i>`}
+    ${left != null && left <= reserve ? `<small class="month full">paused until 00:00Z</small>` : ""}</div>`;
+}
+
+// ---------------------------------------------------------------- collection method
+// Short names for the method tags. Unknown ids show as sent by the API.
+const METHOD_SHORT = { fr24: "FR24", hybrid: "FR24+OpenSky", simulator: "Simulator" };
+const methodName = (id) => METHOD_SHORT[id] || id;
+const methodTag = (id) => (id ? `<span class="mtag m-${esc(id)}" title="Collected with ${esc(methodName(id))}">${esc(methodName(id))}</span>` : "");
+
+function methodKpi() {
+  const m = S.methods;
+  if (!m) return "";
+  const opt = m.options.find((o) => o.id === m.active);
+  return `<button class="kpi method" id="mbtn" title="Change how the monitor collects data">
+    <label>Collection method</label><b>${esc(opt ? opt.label : methodName(m.active))}</b><small>Change ▾</small></button>`;
+}
+async function loadMethods() {
+  try { S.methods = await api("/collection-method"); } catch (e) { S.methods = null; }
+  renderTop();
+  fillMethodFilter();
+}
+function fillMethodFilter() {
+  const wrap = $("f-method-wrap"), sel = $("f-method");
+  wrap.hidden = !S.methods;
+  if (!S.methods) return;
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">All</option>` + S.methods.options.map((o) => `<option value="${esc(o.id)}">${esc(methodName(o.id))}</option>`).join("");
+  sel.value = cur;
+}
+
+let picked = null;
+function openMethods() {
+  const m = S.methods;
+  if (!m) return;
+  picked = m.active;
+  $("merr").hidden = true;
+  $("mopts").innerHTML = m.options.map((o) => `
+    <label class="mopt ${o.available ? "" : "off"}">
+      <input type="radio" name="method" value="${esc(o.id)}" ${o.id === m.active ? "checked" : ""} ${o.available ? "" : "disabled"}>
+      <span><b>${esc(o.label)}${o.id === m.active ? ` <em>active</em>` : ""}</b>
+      <span>${esc(o.description || "")}</span>
+      ${o.credits_note ? `<span class="cost">${esc(o.credits_note)}</span>` : ""}
+      ${o.available ? "" : `<span class="why">${esc(o.unavailable_reason || "Not available right now.")}</span>`}</span>
+    </label>`).join("");
+  pickMethod();
+  $("mdlg").showModal();
+}
+function pickMethod() {
+  const m = S.methods, opt = m.options.find((o) => o.id === picked);
+  const change = picked !== m.active;
+  $("mok").disabled = !change;
+  $("mok").textContent = change && opt ? `Switch to ${opt.label}` : "Switch";
+  $("mwarn").hidden = !change;
+  if (change && opt) $("mwarn").innerHTML = `<b>Confirm the switch</b> The new method starts on the next collection cycle. Alerts already open keep their current tag.${opt.credits_note ? `<br><span class="cost">Credit cost: ${esc(opt.credits_note)}</span>` : ""}`;
+}
+$("mopts").addEventListener("change", (e) => { if (e.target.name === "method") { picked = e.target.value; pickMethod(); } });
+$("kpis").addEventListener("click", (e) => { if (e.target.closest("#mbtn")) openMethods(); });
+$("mform").addEventListener("submit", async (e) => {
+  if (e.submitter && e.submitter.value !== "ok") return; // Cancel closes the dialog
+  e.preventDefault();
+  $("mok").disabled = true;
+  try {
+    const r = await fetch("/collection-method", { method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ method: picked }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `The API answered ${r.status}.`);
+    S.methods = j;
+    $("mdlg").close();
+    renderTop();
+  } catch (err) {
+    $("merr").textContent = `Could not switch: ${err.message}`;
+    $("merr").hidden = false;
+    $("mok").disabled = false;
+  }
+});
 
 // ---------------------------------------------------------------- alert center
 function meter(a) {
@@ -128,7 +229,7 @@ function card(a) {
   return `<li><button class="card ${fresh ? "new" : ""}" data-id="${esc(a.id)}" style="--state:${sv(a.state)}">
     <div class="row"><span class="flight">${fl(a)}</span>${right}</div>
     <div class="row"><span class="to">${a.state === "landed" ? "Landed at" : "Heading to"} ${to}</span>${a.candidate_airport ? meter(a) : ""}</div>
-    <div class="row"><span class="upd ${stale ? "is-stale" : ""}">${stale ? "⚠ no new data, " : "updated "}${agoTxt(m)}</span><span class="upd">detected ${hm(a.detected_at)}</span></div>
+    <div class="row"><span class="upd ${stale ? "is-stale" : ""}">${stale ? "⚠ no new data, " : "updated "}${agoTxt(m)}</span><span class="upd">${methodTag(a.collection_method)}detected ${hm(a.detected_at)}</span></div>
   </button></li>`;
 }
 $("center").addEventListener("click", (e) => {
@@ -156,7 +257,7 @@ function renderAlertPage() {
   for (const ap of [a.origin, a.planned_destination, cand, a.actual_landing_airport]) if (ap) known[ap.icao] = iata(ap);
   $("ahead").innerHTML = `<a class="back" href="#map">← Back to map</a>
     <span class="flight">${fl(a)}</span><span class="pill" style="--state:${sv(a.state)}">${stateName(a.state)}</span>
-    <span class="type">${TYPE[a.event_type] || esc(a.event_type)} · ${dmy(a.operational_date)}</span>`;
+    <span class="type">${TYPE[a.event_type] || esc(a.event_type)} · ${dmy(a.operational_date)}</span>${methodTag(a.collection_method)}`;
   $("adetail").innerHTML = `<div class="scroll">
     <div class="dhead" style="--state:${sv(a.state)}">
       <div class="legs">
@@ -255,7 +356,7 @@ function alertPlane(pos, prev, state, label, onClick, pulse) {
 function drawOverlay() {
   if (!M.svg || !M.W) return;
   M.over.selectAll("*").remove();
-  if (S.route.view === "alert") return drawAlertOverlay();
+  if (S.route.view === "alert") { $("nolive").hidden = true; return drawAlertOverlay(); }
 
   // alert airports: origin and planned destination (dot), candidate (its own mark)
   const cands = new Set(S.alerts.filter((a) => a.candidate_airport).map((a) => a.candidate_airport.icao));
@@ -283,6 +384,7 @@ function drawOverlay() {
     g.append("title").text(`${f.airline_code} ${f.flight_number} · ${iata(f.origin)} → ${iata(f.planned_destination)}`);
     g.on("click", (e) => { e.stopPropagation(); focusFlight(f, e); });
   }
+  $("nolive").hidden = S.live.length > 0 || !S.summary;
   // flights with an alert: larger, colored by phase, labelled with the flight number
   for (const f of S.live) {
     if (!f.alert_id) continue;
@@ -383,18 +485,19 @@ async function loadHistory() {
   if ($("f-to").value) q.set("date_to", $("f-to").value);
   const air = $("f-air").value.trim().toUpperCase();
   if (air) q.set("airline", AIRLINE_ICAO[air] || air);
+  if ($("f-method").value) q.set("method", $("f-method").value);
   try {
     const rows = await api("/alerts?" + q);
     $("hcount").textContent = `${rows.length} closed`;
     $("hbody").innerHTML = rows.length ? rows.map((a) => `<tr data-id="${esc(a.id)}">
       <td class="mono">${dmy(a.operational_date)}</td><td class="mono"><b>${fl(a)}</b></td>
-      <td class="mono">${code(a.origin)} → ${code(a.planned_destination)}</td><td>${TYPE[a.event_type] || esc(a.event_type)}</td>
+      <td class="mono">${code(a.origin)} → ${code(a.planned_destination)}</td><td>${TYPE[a.event_type] || esc(a.event_type)}</td><td>${methodTag(a.collection_method) || "—"}</td>
       <td class="mono">${a.actual_landing_airport ? `${code(a.actual_landing_airport)} · ${esc(a.actual_landing_airport.name)}` : "—"}</td>
       <td class="mono">${hm(a.actual_landing_at)}</td><td class="mono">${hm(a.detected_at)}</td><td class="mono">${hm(a.closed_at)}</td>
       <td>${CLOSURE[a.closure_reason] || esc(a.closure_reason || "—")}</td></tr>`).join("")
-      : `<tr><td colspan="9" class="empty">No closed diversions in this period.</td></tr>`;
+      : `<tr><td colspan="10" class="empty">No closed diversions in this period.</td></tr>`;
   } catch (e) {
-    $("hbody").innerHTML = `<tr><td colspan="9" class="empty">Could not load the history. Is the API running?</td></tr>`;
+    $("hbody").innerHTML = `<tr><td colspan="10" class="empty">Could not load the history. Is the API running?</td></tr>`;
   }
 }
 $("hf").addEventListener("input", loadHistory);
@@ -478,14 +581,20 @@ window.addEventListener("hashchange", route);
 const today = new Date();
 $("f-to").value = today.toISOString().slice(0, 10);
 $("f-from").value = new Date(today - 7 * 86400000).toISOString().slice(0, 10);
+// FR24 data is kept for 30 days at most, so the history can't go further back.
+const oldest = new Date(today - 30 * 86400000).toISOString().slice(0, 10);
+for (const id of ["f-from", "f-to"]) { $(id).min = oldest; $(id).max = $("f-to").value; }
+$("f-from").addEventListener("change", () => { if ($("f-from").value < oldest) $("f-from").value = oldest; });
 
 route();
 fetch("europe.json")
   .then((r) => r.json())
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
+loadMethods();
 setInterval(() => {
   loadLive();
+  loadMethods();
   if (S.route.view === "alert") loadDetail(S.route.id);
   if (S.route.view === "hist") loadHistory();
 }, REFRESH_MS);
