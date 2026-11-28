@@ -1,5 +1,6 @@
 """Configuração da aplicação, lida de variáveis de ambiente (ou do arquivo .env)."""
 
+from datetime import datetime
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,10 @@ class Settings(BaseSettings):
 
     # Provedor de dados ativo. Enquanto nenhum fornecedor for escolhido, usa-se o simulador.
     provider: str = "simulator"
+
+    # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
+    # worker sobe (os cenários acontecem "ao vivo" a partir daí).
+    simulator_anchor: datetime | None = None
 
     # Frequência inicial de ingestão definida na especificação.
     polling_interval_minutes: int = 15

@@ -16,4 +16,6 @@
 
 Plano de implementação: [roadmap.md](roadmap.md).
 
+Simulador de provedor e cenários de teste: [simulador.md](simulador.md).
+
 Ao alterar uma decisão arquitetural, atualize a documentação no mesmo pull request.
