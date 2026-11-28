@@ -44,7 +44,7 @@ POLLING_INTERVAL_MINUTES=1
 ```
 
 Rode `scripts/stop.sh` e `scripts/start.sh`. O primeiro alerta aparece em uns 6 min, e todos
-aparecem em cerca de 16 min. Para voltar ao normal, ponha `0` e `15`.
+aparecem em cerca de 30 min. Para voltar ao normal, ponha `0` e `15`.
 
 Para ver se a API está no ar, abra `localhost:8000/health`, que responde `{"status": "ok"}`. O
 estado do monitor fica em `localhost:8000/summary`: voos acompanhados, alertas ativos, horário
