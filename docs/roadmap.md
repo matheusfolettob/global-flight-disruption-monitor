@@ -7,10 +7,10 @@ integração real com provedor. Cada etapa vira um ou mais pull requests pequeno
    (api, worker, dashboard, db), CI com lint e testes, `/health`. *(feito)*
 2. **Modelo canônico e schema** — entidades Pydantic (Flight, FlightSnapshot, FlightPosition,
    Airport, FlightEvent, Alert, Provider, IngestionRun), modelos SQLAlchemy e primeira
-   migração Alembic ([Documento 05](05-database-design.md)). *(versão inicial feita)*
+   migração Alembic ([Documento 05](05-database-design.md)). *(feito)*
 3. **Adapter simulador** — interface de provedor e simulador com trajetórias de teste:
    rota normal, espera/circuito, aproximação a alternado, retorno à origem e troca de
-   aeroporto candidato.
+   aeroporto candidato. *(feito, ver [simulador.md](simulador.md))*
 4. **Motor de detecção** — regras de diversão possível/confirmada com evidências e confiança;
    thresholds configuráveis (os valores finais dependem de dados reais).
 5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
