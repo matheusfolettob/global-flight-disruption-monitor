@@ -1,5 +1,7 @@
 # Roadmap de implementação
 
+Os pacotes do MVP local, com fluxograma de cada um, estão em [escopos.md](escopos.md).
+
 Ordem definida no arquivo mestre: contratos internos, simulador e testes antes de qualquer
 integração real com provedor. Cada etapa vira um ou mais pull requests pequenos.
 
@@ -13,11 +15,13 @@ integração real com provedor. Cada etapa vira um ou mais pull requests pequeno
    aeroporto candidato. *(feito, ver [simulador.md](simulador.md))*
 4. **Motor de detecção** — regras de diversão possível/confirmada com evidências e confiança;
    thresholds configuráveis (os valores finais dependem de dados reais).
+   *(feito, ver [03-regras-de-deteccao.md](03-regras-de-deteccao.md))*
 5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
    encerramento 30 min após o horário real do pouso, recuperação após reinício.
 6. **API** — `/flights`, `/flights/{id}`, `/flights/{id}/events`, `/alerts`, `/alerts/{id}`, `/history`.
 7. **Dashboard** — alertas ativos, detalhe com trajetória e linha do tempo, histórico.
-8. **Provedor real** — somente após escolher o fornecedor e validar suas capacidades.
+8. **Provedor real** — primeiro o adapter do Flightradar24 Explorer (fonte principal), depois o
+   do AeroAPI Personal (conferência), conforme D1. Wingbits fica para depois.
 9. **AWS** — implantação (Documento 09).
 
 ## Decisões em aberto

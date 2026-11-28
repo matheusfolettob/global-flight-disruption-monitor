@@ -46,6 +46,9 @@ class ClosureReason(StrEnum):
     DISMISSED = "dismissed"
     """A hipótese não se sustentou (ex.: voo circulou e retomou o destino original)."""
 
+    NO_LANDING_REPORTED = "no_landing_reported"
+    """O provedor nunca informou o pouso; encerrado após o tempo limite sem dados (D16)."""
+
 
 class AlertStatus(StrEnum):
     ACTIVE = "active"
@@ -79,3 +82,11 @@ class IngestionStatus(StrEnum):
     SUCCEEDED = "succeeded"
     PARTIAL = "partial"
     FAILED = "failed"
+
+
+class ConfidenceBand(StrEnum):
+    """Faixa de confiança exibida no painel (D11)."""
+
+    LOW = "baixa"
+    MEDIUM = "media"
+    HIGH = "alta"

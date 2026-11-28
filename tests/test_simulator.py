@@ -120,13 +120,15 @@ def test_return_to_origin_turns_back(sim):
     assert landed.actual_arrival_icao == "SBGR"
 
 
-def test_candidate_change_moves_from_gig_toward_cnf(sim):
-    near_rio = snapshot_of(sim, CANDIDATE_CHANGE, 82)
-    later = snapshot_of(sim, CANDIDATE_CHANGE, 110)
-    assert distance_to(near_rio, "SBGL") < 10
-    assert distance_to(later, "SBCF") < distance_to(near_rio, "SBCF")
-    assert later.reported_destination_icao == "SBCF"
-    assert snapshot_of(sim, CANDIDATE_CHANGE, 130).actual_arrival_icao == "SBCF"
+def test_candidate_change_heads_to_vcp_then_cnf(sim):
+    turn = snapshot_of(sim, CANDIDATE_CHANGE, 60)
+    toward_vcp = snapshot_of(sim, CANDIDATE_CHANGE, 75)
+    toward_cnf = snapshot_of(sim, CANDIDATE_CHANGE, 95)
+    assert distance_to(toward_vcp, "SBRJ") > distance_to(turn, "SBRJ")
+    assert distance_to(toward_vcp, "SBKP") < distance_to(turn, "SBKP")
+    assert distance_to(toward_cnf, "SBCF") < distance_to(toward_vcp, "SBCF")
+    assert snapshot_of(sim, CANDIDATE_CHANGE, 101).reported_destination_icao == "SBCF"
+    assert snapshot_of(sim, CANDIDATE_CHANGE, 125).actual_arrival_icao == "SBCF"
 
 
 def test_late_confirmation_only_after_landing(sim):

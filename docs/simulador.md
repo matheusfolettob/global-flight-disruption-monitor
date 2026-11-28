@@ -29,11 +29,12 @@ devolvem os mesmos dados.
 | `espera_e_retoma` | SIM200 GRU → SDU | 3 voltas de espera perto do Rio e pouso no destino | Nenhum evento (espera isolada não é diversão) |
 | `desvio_para_alternado` | SIM300 CGH → SDU | Aproxima do Rio e desvia para GIG; provedor sinaliza em t=44, ainda no ar | Diversão para SBGL |
 | `retorno_a_origem` | SIM400 GRU → POA | Volta para GRU após ~20 min | Retorno à origem |
-| `troca_de_alternado` | SIM500 BSB → SDU | Parece seguir para GIG, depois vai para Confins | Diversão para SBCF, com troca de candidato |
+| `troca_de_alternado` | SIM500 BSB → SDU | Afasta-se do Rio rumo a Viracopos e depois muda para Confins | Diversão para SBCF; candidato inferido muda de SBKP para SBCF |
 | `confirmacao_tardia` | SIM600 FLN → GRU | Desvia para VCP; provedor só marca a diversão 20 min após o pouso | Diversão para SBKP; alerta fecha em pouso real + 30 min |
+| `parada_e_segue` | SIM700 FLN → GRU | Pousa em VCP, fica 24 min no solo e segue para GRU; provedor nunca marca diversão | Confirmada em VCP e descartada ao pousar em GRU (Q7) |
 
-O campo `expected` de cada cenário guarda esse resultado e vai alimentar os testes do motor
-de detecção (próxima etapa).
+O campo `expected` de cada cenário guarda esse resultado e é usado pelos testes do motor de
+detecção (`tests/test_detection.py`).
 
 ## Interface do provedor
 

@@ -179,3 +179,15 @@ def test_duplicate_flight_plan_rejected(session, flight):
         )
     with pytest.raises(IntegrityError, match="uq_flight_plans"):
         session.flush()
+
+
+def test_closed_without_landing_reported_allowed(session, flight):
+    session.add(
+        _event(
+            flight,
+            state=EventState.CLOSED,
+            closed_at=NOW,
+            closure_reason=ClosureReason.NO_LANDING_REPORTED,
+        )
+    )
+    session.flush()

@@ -26,6 +26,7 @@ from app.domain.enums import (
     ACTIVE_EVENT_STATES,
     AlertStatus,
     ClosureReason,
+    ConfidenceBand,
     EventState,
     EventType,
     EvidenceKind,
@@ -158,6 +159,8 @@ class FlightEvent(CanonicalModel):
     confidence: Decimal | None = Field(default=None, ge=0, le=1)
     actual_landing_icao: str | None = None
     actual_landing_at: UtcDatetime | None = None
+    actual_landing_source: ValueSource | None = None
+    """``observed`` se o provedor informou o pouso; ``inferred`` se veio da trajetória."""
     detected_at: UtcDatetime
     confirmed_at: UtcDatetime | None = None
     provider_signal_observed_at: UtcDatetime | None = None
@@ -173,6 +176,8 @@ class FlightEvent(CanonicalModel):
     def _check_consistency(self) -> "FlightEvent":
         if (self.candidate_airport_icao is None) != (self.candidate_airport_source is None):
             raise ValueError("candidate_airport_icao e candidate_airport_source andam juntos")
+        if (self.actual_landing_icao is None) != (self.actual_landing_source is None):
+            raise ValueError("actual_landing_icao e actual_landing_source andam juntos")
         if self.state == EventState.LANDED and (
             self.actual_landing_icao is None or self.actual_landing_at is None
         ):
@@ -238,3 +243,18 @@ def alert_closes_at(actual_landing_at: datetime, window_minutes: int) -> datetim
     if actual_landing_at.tzinfo is None:
         raise ValueError("actual_landing_at precisa ter fuso horário")
     return actual_landing_at + timedelta(minutes=window_minutes)
+
+
+def confidence_band(confidence: Decimal | float | None) -> ConfidenceBand | None:
+    """Converte a confiança numérica na faixa exibida no painel (D11).
+
+    Limites provisórios: abaixo de 0,6 é baixa; de 0,6 a 0,8 é média; a partir de 0,8, alta.
+    """
+    if confidence is None:
+        return None
+    value = float(confidence)
+    if value < 0.6:
+        return ConfidenceBand.LOW
+    if value < 0.8:
+        return ConfidenceBand.MEDIUM
+    return ConfidenceBand.HIGH

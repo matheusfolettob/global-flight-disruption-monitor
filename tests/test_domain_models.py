@@ -3,8 +3,15 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
-from app.domain.enums import ClosureReason, EventState, EventType, ValueSource
-from app.domain.models import Airport, FlightEvent, FlightKey, alert_closes_at, can_transition
+from app.domain.enums import ClosureReason, ConfidenceBand, EventState, EventType, ValueSource
+from app.domain.models import (
+    Airport,
+    FlightEvent,
+    FlightKey,
+    alert_closes_at,
+    can_transition,
+    confidence_band,
+)
 
 NOW = datetime(2026, 11, 28, 18, 0, tzinfo=UTC)
 KEY = FlightKey(
@@ -42,7 +49,12 @@ def test_candidate_requires_source():
 def test_landed_requires_actual_landing():
     with pytest.raises(ValidationError):
         make_event(state=EventState.LANDED)
-    event = make_event(state=EventState.LANDED, actual_landing_icao="SBGL", actual_landing_at=NOW)
+    event = make_event(
+        state=EventState.LANDED,
+        actual_landing_icao="SBGL",
+        actual_landing_at=NOW,
+        actual_landing_source=ValueSource.INFERRED,
+    )
     assert event.is_active
 
 
@@ -102,3 +114,24 @@ def test_datetimes_normalized_to_utc():
     event = make_event(detected_at=local)
     assert event.detected_at.utcoffset() == timedelta(0)
     assert event.detected_at == NOW
+
+
+def test_landing_airport_requires_source():
+    with pytest.raises(ValidationError):
+        make_event(actual_landing_icao="SBGL", actual_landing_at=NOW)
+
+
+@pytest.mark.parametrize(
+    ("value", "band"),
+    [
+        (None, None),
+        (0.3, ConfidenceBand.LOW),
+        (0.59, ConfidenceBand.LOW),
+        (0.6, ConfidenceBand.MEDIUM),
+        (0.79, ConfidenceBand.MEDIUM),
+        (0.8, ConfidenceBand.HIGH),
+        (1.0, ConfidenceBand.HIGH),
+    ],
+)
+def test_confidence_band(value, band):
+    assert confidence_band(value) == band

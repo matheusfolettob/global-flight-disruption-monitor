@@ -2,7 +2,9 @@
 
 from datetime import datetime
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,8 +16,18 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://gfdm:gfdm@localhost:5432/gfdm"
 
-    # Provedor de dados ativo. Enquanto nenhum fornecedor for escolhido, usa-se o simulador.
+    # Provedor de dados ativo: simulator agora; flightradar24 quando o adapter existir (D1).
     provider: str = "simulator"
+
+    # Companhias monitoradas, códigos ICAO separados por vírgula (Q4, Q5: Vueling primeiro).
+    monitored_airlines: str = "VLG"
+
+    # Chaves dos provedores reais (D1). Ficam só no .env, nunca no Git.
+    fr24_api_token: SecretStr | None = None
+    # sandbox: token de sandbox do FR24, dados fixos e sem custo, para validar a integração.
+    # production: dados reais, consome créditos do plano Explorer.
+    fr24_env: Literal["sandbox", "production"] = "sandbox"
+    aeroapi_key: SecretStr | None = None
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
     # worker sobe (os cenários acontecem "ao vivo" a partir daí).
@@ -26,6 +38,9 @@ class Settings(BaseSettings):
 
     # Janela, após o horário REAL do pouso, em que o alerta continua ativo.
     post_landing_window_minutes: int = 30
+
+    # Evento sem pouso informado é encerrado após este tempo sem dados do voo (D16).
+    stale_event_timeout_minutes: int = 180
 
     api_base_url: str = "http://localhost:8000"
 
