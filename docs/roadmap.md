@@ -1,5 +1,7 @@
 # Roadmap de implementação
 
+Os pacotes do MVP local, com fluxograma de cada um, estão em [escopos.md](escopos.md).
+
 Ordem definida no arquivo mestre: contratos internos, simulador e testes antes de qualquer
 integração real com provedor. Cada etapa vira um ou mais pull requests pequenos.
 
