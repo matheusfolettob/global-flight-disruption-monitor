@@ -81,9 +81,9 @@ Avaliando a cada minuto (`tests/test_detection.py`):
 | Espera e retoma | nenhuma | — | — |
 | Desvio para alternado | t=44 (pelo provedor) | t=44 | t=80 (pouso t=50 + 30) |
 | Retorno à origem | t=26, possível (trajetória) | t=33 | t=76 |
-| Troca de alternado | t=66, SBKP inferido; muda para SBCF em t=84 | t=100 | t=148 (pouso t=118 + 30) |
-| Confirmação tardia | t=49, SBKP inferido; no solo em t=56 vira `confirmed` (D9) | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
-| Parada e segue | t=49, SBKP inferido; no solo em t=56 vira `confirmed` | nenhum | t=100, descartado ao pousar em GRU (Q7) |
+| Troca de alternado | t=46, LEZG inferido; muda para LEBB em t=58 | t=85 | t=128 (pouso t=98 + 30) |
+| Confirmação tardia | t=51, LERS inferido; no solo em t=56 vira `confirmed` (D9) | t=76 (após o pouso) | t=86 (pouso t=56 + 30) |
+| Parada e segue | t=51, LERS inferido; no solo em t=56 vira `confirmed` | nenhum | t=100, descartado ao pousar em Barcelona (Q7) |
 
 Com polling de 15 minutos, os testes confirmam que todos chegam ao mesmo resultado final
 (aeroporto, tipo e horário de encerramento) e que os cenários sem diversão continuam sem

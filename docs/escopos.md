@@ -44,6 +44,9 @@ flowchart TD
     H --> I[Registra o ciclo: horário, contagens e erros]
 ```
 
+**Situação:** feito (`app/alerts/cycle.py`). Por enquanto cada voo tem no máximo uma
+ocorrência; uma segunda diversão no mesmo voo fica para depois do MVP.
+
 **Entrega:** o worker roda com o simulador, e o banco fica com os alertas corretos dos
 cenários. **Testes:** ciclo repetido sem duplicar e reinício no meio de um evento (Q26).
 
@@ -62,6 +65,8 @@ flowchart TD
     E --> F[Motor de detecção]
 ```
 
+**Situação:** feito. Para carregar os aeroportos: `python scripts/load_airports.py`.
+
 **Entrega:** `scripts/load_airports` (sem chave, arquivo público) e os 7 cenários com rotas da
 Vueling, como Barcelona → Paris, Madri → Palma e Barcelona → Londres.
 
@@ -77,6 +82,8 @@ flowchart LR
     C --> D[Painel em localhost:8501]
     E[scripts/stop.sh] --> F[Para tudo; os dados ficam]
 ```
+
+**Situação:** feito ([como rodar localmente](rodar-localmente.md)). Ainda não testado num Mac.
 
 **Entrega:** os dois scripts, imagens que funcionam em Mac com chip Apple (Q10) e o guia curto
 "como rodar localmente" (Q33).

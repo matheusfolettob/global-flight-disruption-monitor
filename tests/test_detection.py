@@ -69,12 +69,12 @@ def test_diversion_confirmed_by_provider_lands_and_closes():
     steps = run(DIVERSION)
     confirmed = first(steps, lambda e: e.state == EventState.CONFIRMED)
     assert confirmed.t == DIVERSION.expected["provider_signal_t_min"]
-    assert confirmed.event.candidate_airport_icao == "SBGL"
+    assert confirmed.event.candidate_airport_icao == "LEGE"
     assert confirmed.event.candidate_airport_source == ValueSource.OBSERVED
     assert confirmed.event.type == EventType.DIVERSION
 
     landed = first(steps, lambda e: e.state == EventState.LANDED)
-    assert landed.event.actual_landing_icao == "SBGL"
+    assert landed.event.actual_landing_icao == "LEGE"
     assert landed.event.actual_landing_at == at(50)
 
     closed = first(steps, lambda e: e.state == EventState.CLOSED)
@@ -89,7 +89,7 @@ def test_return_to_origin_inferred_before_provider():
     assert possible is not None
     assert possible.t < RETURN_TO_ORIGIN.expected["provider_signal_t_min"]
     assert possible.event.type == EventType.RETURN_TO_ORIGIN
-    assert possible.event.candidate_airport_icao == "SBGR"
+    assert possible.event.candidate_airport_icao == "LEBL"
     assert possible.event.candidate_airport_source == ValueSource.INFERRED
     assert 0 < possible.event.confidence < 1
 
@@ -101,20 +101,20 @@ def test_return_to_origin_inferred_before_provider():
     assert steps[-1].event.state == EventState.CLOSED
 
 
-def test_candidate_change_ends_at_cnf():
+def test_candidate_change_ends_at_bilbao():
     steps = run(CANDIDATE_CHANGE)
     candidates = [s.event.candidate_airport_icao for s in steps if s.event is not None]
     assert candidates, "nenhum evento detectado"
-    # Primeiro infere Viracopos, depois troca para Confins; continua sendo a mesma ocorrência.
+    # Primeiro infere Zaragoza, depois troca para Bilbao; continua sendo a mesma ocorrência.
     assert candidates[0] == CANDIDATE_CHANGE.expected["intermediate_candidate"]
-    assert candidates[-1] == "SBCF"
-    switch = next(s for s in steps if s.event and s.event.candidate_airport_icao == "SBCF")
+    assert candidates[-1] == "LEBB"
+    switch = next(s for s in steps if s.event and s.event.candidate_airport_icao == "LEBB")
     assert switch.t < CANDIDATE_CHANGE.expected["provider_signal_t_min"]
     assert any("candidato mudou" in r for r in switch.reasons)
     possible = first(steps, lambda e: e.state == EventState.POSSIBLE)
     assert possible.t < CANDIDATE_CHANGE.expected["provider_signal_t_min"]
     final = steps[-1].event
-    assert final.actual_landing_icao == "SBCF"
+    assert final.actual_landing_icao == "LEBB"
     assert final.actual_landing_source == ValueSource.OBSERVED
 
 
@@ -125,14 +125,14 @@ def test_late_confirmation_detected_by_trajectory_and_closes_on_real_landing():
 
     possible = first(steps, lambda e: e.state == EventState.POSSIBLE)
     assert possible is not None and possible.t < landing_t
-    assert possible.event.candidate_airport_icao == "SBKP"
+    assert possible.event.candidate_airport_icao == "LERS"
     assert possible.event.candidate_airport_source == ValueSource.INFERRED
 
-    # D9: no solo em VCP pelas posições já confirma a diversão; D15: sem horário de pouso
+    # D9: no solo em Reus pelas posições já confirma a diversão; D15: sem horário de pouso
     # enquanto o provedor não informar.
     confirmed = first(steps, lambda e: e.state == EventState.CONFIRMED)
     assert landing_t <= confirmed.t < signal_t
-    assert confirmed.event.candidate_airport_icao == "SBKP"
+    assert confirmed.event.candidate_airport_icao == "LERS"
     assert confirmed.event.candidate_airport_source == ValueSource.OBSERVED
     assert confirmed.event.actual_landing_at is None
     assert confirmed.event.provider_signal_observed_at is None
@@ -176,7 +176,7 @@ def test_technical_stop_that_continues_to_destination_is_dismissed(step_min):
     steps = run(TECHNICAL_STOP, step_min=step_min)
     confirmed = first(steps, lambda e: e.state == EventState.CONFIRMED)
     assert confirmed is not None
-    assert confirmed.event.candidate_airport_icao == "SBKP"
+    assert confirmed.event.candidate_airport_icao == "LERS"
     final = steps[-1].event
     assert final.state == EventState.CLOSED
     assert final.closure_reason == ClosureReason.DISMISSED
@@ -239,7 +239,7 @@ def test_inferred_hypothesis_dismissed_when_landing_at_planned_destination():
         type=EventType.DIVERSION,
         state=EventState.POSSIBLE,
         planned_destination_icao="SBRJ",
-        candidate_airport_icao="SBGL",
+        candidate_airport_icao="LEGE",
         candidate_airport_source=ValueSource.INFERRED,
         detected_at=at(40),
     )
