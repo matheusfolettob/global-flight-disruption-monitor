@@ -22,6 +22,6 @@ docker compose up -d --build
 
 echo
 echo "Global Flight Disruption Monitor is running."
-echo "  Dashboard: http://localhost:8501"
+echo "  Dashboard: http://localhost:8000"
 echo "  API:       http://localhost:8000/health"
 echo "To stop: scripts/stop.sh"
