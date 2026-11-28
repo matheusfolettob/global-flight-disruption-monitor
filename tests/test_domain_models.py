@@ -42,7 +42,12 @@ def test_candidate_requires_source():
 def test_landed_requires_actual_landing():
     with pytest.raises(ValidationError):
         make_event(state=EventState.LANDED)
-    event = make_event(state=EventState.LANDED, actual_landing_icao="SBGL", actual_landing_at=NOW)
+    event = make_event(
+        state=EventState.LANDED,
+        actual_landing_icao="SBGL",
+        actual_landing_at=NOW,
+        actual_landing_source=ValueSource.INFERRED,
+    )
     assert event.is_active
 
 
@@ -102,3 +107,8 @@ def test_datetimes_normalized_to_utc():
     event = make_event(detected_at=local)
     assert event.detected_at.utcoffset() == timedelta(0)
     assert event.detected_at == NOW
+
+
+def test_landing_airport_requires_source():
+    with pytest.raises(ValidationError):
+        make_event(actual_landing_icao="SBGL", actual_landing_at=NOW)

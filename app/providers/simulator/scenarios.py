@@ -13,6 +13,7 @@ from app.providers.simulator.scenario import (
 )
 from app.providers.simulator.scenario import (
     Scenario,
+    Waypoint,
     at_airport,
     between,
     holding,
@@ -127,7 +128,7 @@ RETURN_TO_ORIGIN = Scenario(
 CANDIDATE_CHANGE = Scenario(
     name="troca_de_alternado",
     description=(
-        "BSB -> SDU parece seguir para GIG, mas acaba desviando para Confins (CNF). "
+        "BSB -> SDU se afasta do Rio rumo a Viracopos (VCP) e depois muda para Confins (CNF). "
         "O aeroporto candidato inferido muda no meio do caminho."
     ),
     airline_code="SIM",
@@ -137,25 +138,24 @@ CANDIDATE_CHANGE = Scenario(
     waypoints=(
         at_airport(0, "SBBR"),
         between(20, "SBBR", "SBRJ", 0.25, 30000, 450),
-        between(60, "SBBR", "SBRJ", 0.80, 24000, 440),
-        between(75, "SBRJ", "SBGL", 0.0, 9000, 260),
-        between(82, "SBRJ", "SBGL", 0.6, 6000, 230),
-        between(100, "SBGL", "SBCF", 0.45, 20000, 380),
-        between(118, "SBGL", "SBCF", 0.92, 6000, 230),
-        at_airport(125, "SBCF"),
+        between(60, "SBBR", "SBRJ", 0.80, 26000, 440),
+        Waypoint(75, -22.10, -45.32, 24000, 420),
+        Waypoint(95, -20.70, -44.60, 20000, 400),
+        between(110, "SBRJ", "SBCF", 0.95, 6000, 230),
+        at_airport(118, "SBCF"),
     ),
     provider_updates=(
         U(-30, status="scheduled", diverted=False, reported_destination_icao="SBRJ"),
         U(0, status="en_route"),
-        U(95, diverted=True, reported_destination_icao="SBCF"),
-        U(127, status="landed", actual_arrival_icao="SBCF", actual_arrival_t_min=125),
+        U(100, diverted=True, reported_destination_icao="SBCF"),
+        U(120, status="landed", actual_arrival_icao="SBCF", actual_arrival_t_min=118),
     ),
     expected={
         "event": "diversion",
-        "intermediate_candidate": "SBGL",
+        "intermediate_candidate": "SBKP",
         "final_airport": "SBCF",
-        "provider_signal_t_min": 95,
-        "landing_t_min": 125,
+        "provider_signal_t_min": 100,
+        "landing_t_min": 118,
     },
 )
 

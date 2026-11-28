@@ -13,6 +13,7 @@ integração real com provedor. Cada etapa vira um ou mais pull requests pequeno
    aeroporto candidato. *(feito, ver [simulador.md](simulador.md))*
 4. **Motor de detecção** — regras de diversão possível/confirmada com evidências e confiança;
    thresholds configuráveis (os valores finais dependem de dados reais).
+   *(feito, ver [03-regras-de-deteccao.md](03-regras-de-deteccao.md))*
 5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
    encerramento 30 min após o horário real do pouso, recuperação após reinício.
 6. **API** — `/flights`, `/flights/{id}`, `/flights/{id}/events`, `/alerts`, `/alerts/{id}`, `/history`.

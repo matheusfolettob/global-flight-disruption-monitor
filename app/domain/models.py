@@ -158,6 +158,8 @@ class FlightEvent(CanonicalModel):
     confidence: Decimal | None = Field(default=None, ge=0, le=1)
     actual_landing_icao: str | None = None
     actual_landing_at: UtcDatetime | None = None
+    actual_landing_source: ValueSource | None = None
+    """``observed`` se o provedor informou o pouso; ``inferred`` se veio da trajetória."""
     detected_at: UtcDatetime
     confirmed_at: UtcDatetime | None = None
     provider_signal_observed_at: UtcDatetime | None = None
@@ -173,6 +175,8 @@ class FlightEvent(CanonicalModel):
     def _check_consistency(self) -> "FlightEvent":
         if (self.candidate_airport_icao is None) != (self.candidate_airport_source is None):
             raise ValueError("candidate_airport_icao e candidate_airport_source andam juntos")
+        if (self.actual_landing_icao is None) != (self.actual_landing_source is None):
+            raise ValueError("actual_landing_icao e actual_landing_source andam juntos")
         if self.state == EventState.LANDED and (
             self.actual_landing_icao is None or self.actual_landing_at is None
         ):

@@ -10,6 +10,7 @@ Um cenário descreve, em minutos a partir da decolagem:
 import math
 from dataclasses import dataclass, field
 
+from app.detection.geo import distance_nm  # noqa: F401  (reexportado)
 from app.providers.simulator.airports import AIRPORTS
 
 
@@ -77,14 +78,6 @@ def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> int:
     x = math.sin(dlon) * math.cos(p2)
     y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dlon)
     return int(round(math.degrees(math.atan2(x, y)))) % 360
-
-
-def distance_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Distância de grande círculo em milhas náuticas."""
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dlat, dlon = p2 - p1, math.radians(lon2 - lon1)
-    a = math.sin(dlat / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlon / 2) ** 2
-    return 2 * 3440.065 * math.asin(math.sqrt(a))
 
 
 # --- Atalhos para montar cenários ---------------------------------------------------

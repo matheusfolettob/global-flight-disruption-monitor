@@ -279,6 +279,9 @@ class FlightEvent(Base):
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
     actual_landing_airport_id: Mapped[uuid.UUID | None] = _airport_fk()
     actual_landing_at: Mapped[datetime | None] = _ts(nullable=True)
+    actual_landing_source: Mapped[ValueSource | None] = mapped_column(
+        _enum(ValueSource, "actual_landing_source")
+    )
     detected_at: Mapped[datetime] = _ts()
     confirmed_at: Mapped[datetime | None] = _ts(nullable=True)
     # Primeiro sinal explícito do provedor: mede quanto ele demora em relação à inferência.
@@ -314,6 +317,10 @@ class FlightEvent(Base):
         CheckConstraint(
             "(candidate_airport_id IS NULL) = (candidate_airport_source IS NULL)",
             name="candidate_airport_has_source",
+        ),
+        CheckConstraint(
+            "(actual_landing_airport_id IS NULL) = (actual_landing_source IS NULL)",
+            name="landing_airport_has_source",
         ),
         CheckConstraint(
             "state <> 'landed' OR "
