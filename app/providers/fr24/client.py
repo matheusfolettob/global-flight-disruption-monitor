@@ -5,8 +5,8 @@ Caminhos, cabeçalhos e campos seguem o SDK oficial em Python (``fr24sdk`` 0.3.1
 - ``GET /api/flight-summary/full``: decolagem, pouso e destino real (``flight_ids``);
 - ``GET /api/flight-tracks``: trilha completa de um voo (``flight_id``).
 
-O sandbox (``FR24_ENV=sandbox``) devolve dados fixos, sem custo. O prefixo dele é
-configurável em ``FR24_SANDBOX_PATH`` porque não está no SDK.
+O token de sandbox usa os mesmos caminhos (``/api/...``) e devolve dados fixos, sem custo:
+o que muda é só o token. Validado no Mac do Matheus em 28/11/2026.
 """
 
 import logging
@@ -30,13 +30,11 @@ class FR24Client:
     def __init__(
         self,
         token: str,
-        sandbox: bool,
         base_url: str = BASE_URL,
-        sandbox_path: str = "/api/sandbox",
         timeout: float = 30,
         http: httpx.Client | None = None,
     ):
-        self.prefix = sandbox_path.rstrip("/") if sandbox else "/api"
+        self.prefix = "/api"
         self._http = http or httpx.Client(base_url=base_url, timeout=timeout)
         self._headers = {
             "Accept": "application/json",

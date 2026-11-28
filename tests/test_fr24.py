@@ -57,10 +57,9 @@ SUMMARY = {
 }
 
 
-def make_client(handler, sandbox=True):
+def make_client(handler):
     return FR24Client(
         "token",
-        sandbox=sandbox,
         http=httpx.Client(base_url="https://fr24.test", transport=httpx.MockTransport(handler)),
     )
 
@@ -81,16 +80,14 @@ def recorded(calls):
     return handler
 
 
-def test_sandbox_prefix_headers_and_airline_filter():
+def test_path_headers_and_airline_filter():
     calls = []
     client = make_client(recorded(calls))
     client.live_positions(["VLG"])
-    assert calls[0].url.path == "/api/sandbox/live/flight-positions/full"
+    assert calls[0].url.path == "/api/live/flight-positions/full"
     assert calls[0].url.params["operating_as"] == "VLG"
     assert calls[0].headers["Authorization"] == "Bearer token"
     assert calls[0].headers["Accept-Version"] == "v1"
-    make_client(recorded(calls), sandbox=False).live_positions(["VLG"])
-    assert calls[1].url.path == "/api/live/flight-positions/full"
 
 
 def test_live_flight_with_changed_destination_becomes_snapshot():

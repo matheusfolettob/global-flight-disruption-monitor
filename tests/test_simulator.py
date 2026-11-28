@@ -174,4 +174,4 @@ def test_registry_requires_fr24_token():
         Settings(_env_file=None, provider="flightradar24", fr24_api_token="x", fr24_env="sandbox")
     )
     assert provider.code == "flightradar24"
-    assert provider.client.prefix == "/api/sandbox"
+    assert provider.client.prefix == "/api"

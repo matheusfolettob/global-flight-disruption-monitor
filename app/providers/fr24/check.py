@@ -22,10 +22,9 @@ def main() -> int:
     if not token:
         print("FR24_API_TOKEN está vazio no .env.")
         return 1
-    sandbox = settings.fr24_env == "sandbox"
-    client = FR24Client(token, sandbox=sandbox, sandbox_path=settings.fr24_sandbox_path)
+    client = FR24Client(token)
     provider = Flightradar24Provider(client, settings.monitored_airlines.split(","))
-    print(f"Ambiente: {settings.fr24_env} ({client.prefix}); companhias: {provider.airlines}")
+    print(f"Token: {settings.fr24_env}; companhias: {provider.airlines}")
     try:
         live = client.live_positions(provider.airlines)
         print(f"Posições ao vivo: {len(live)} voos.")

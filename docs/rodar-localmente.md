@@ -34,7 +34,8 @@ voos são os cenários fictícios da Vueling do simulador.
 
 ## Usar o Flightradar24
 
-1. No `.env`, preencha `FR24_API_TOKEN` e deixe `FR24_ENV=sandbox` (dados fixos, sem custo).
+1. No `.env`, preencha `FR24_API_TOKEN` e deixe `FR24_ENV=sandbox`. O token de sandbox usa o mesmo endereço e
+   devolve dados fixos, sem custo.
 2. Confira a conexão sem gravar nada:
    `docker compose run --rm worker python -m app.providers.fr24.check`.
    Ele mostra quantos voos vieram e como cada um foi lido.
