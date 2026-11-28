@@ -117,9 +117,10 @@ class FR24Client:
         return self._get("/flight-summary/light", params)
 
     def summary_light_by_ids(self, fr24_ids: list[str]) -> list[dict]:
+        # The flight summary guide allows at most 10 ids per query (the OpenAPI says 15).
         rows: list[dict] = []
-        for i in range(0, len(fr24_ids), MAX_IDS_PER_CALL):
-            chunk = fr24_ids[i : i + MAX_IDS_PER_CALL]
+        for i in range(0, len(fr24_ids), 10):
+            chunk = fr24_ids[i : i + 10]
             rows.extend(self.summary_light({"flight_ids": ",".join(chunk)}))
         return rows
 
