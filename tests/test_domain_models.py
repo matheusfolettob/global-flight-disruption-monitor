@@ -95,3 +95,10 @@ def test_airport_codes_uppercased():
         icao_code="sbgl", iata_code="gig", name="Galeão", latitude=-22.8, longitude=-43.25
     )
     assert (airport.icao_code, airport.iata_code) == ("SBGL", "GIG")
+
+
+def test_datetimes_normalized_to_utc():
+    local = datetime(2026, 11, 28, 15, 0, tzinfo=timezone(timedelta(hours=-3)))
+    event = make_event(detected_at=local)
+    assert event.detected_at.utcoffset() == timedelta(0)
+    assert event.detected_at == NOW

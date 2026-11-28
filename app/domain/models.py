@@ -7,11 +7,20 @@ aconteceu na origem (``observed_at``/``*_at``) e quando o sistema o recebeu
 (``received_at``).
 """
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.domain.enums import (
     ACTIVE_EVENT_STATES,
@@ -23,6 +32,18 @@ from app.domain.enums import (
     IngestionStatus,
     ValueSource,
 )
+
+
+def _to_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC)
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
+"""Horário com fuso obrigatório, sempre convertido para UTC.
+
+Alguns provedores trocam o fuso dos horários para o do aeroporto de diversão; o modelo
+canônico normaliza tudo para UTC na entrada.
+"""
 
 
 class CanonicalModel(BaseModel):
@@ -66,7 +87,7 @@ class ExternalFlightRef(CanonicalModel):
 
 
 class FlightPosition(CanonicalModel):
-    observed_at: AwareDatetime
+    observed_at: UtcDatetime
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     altitude_ft: int | None = None
@@ -84,24 +105,40 @@ class FlightSnapshot(CanonicalModel):
 
     key: FlightKey
     external_ref: ExternalFlightRef
-    observed_at: AwareDatetime
-    received_at: AwareDatetime
+    observed_at: UtcDatetime
+    received_at: UtcDatetime
     planned_destination_icao: str | None = None
     reported_destination_icao: str | None = None
-    provider_status: str | None = None
+    provider_status_raw: str | None = None
+    """Status exatamente como o provedor enviou."""
     provider_reports_diversion: bool | None = None
-    scheduled_departure_at: AwareDatetime | None = None
-    actual_departure_at: AwareDatetime | None = None
-    estimated_arrival_at: AwareDatetime | None = None
-    actual_arrival_at: AwareDatetime | None = None
+    scheduled_departure_at: UtcDatetime | None = None
+    actual_departure_at: UtcDatetime | None = None
+    estimated_arrival_at: UtcDatetime | None = None
+    actual_arrival_at: UtcDatetime | None = None
     actual_arrival_icao: str | None = None
     position: FlightPosition | None = None
+
+
+class FlightPlan(CanonicalModel):
+    """Plano de voo informado pelo provedor, quando disponível (dado opcional).
+
+    Alternados do plano nunca confirmam uma diversão: no máximo viram evidência inferida.
+    """
+
+    key: FlightKey
+    external_ref: ExternalFlightRef
+    observed_at: UtcDatetime
+    received_at: UtcDatetime
+    route_fixes: tuple[str, ...] = ()
+    route_text: str | None = None
+    filed_alternates_icao: tuple[str, ...] = ()
 
 
 class Evidence(CanonicalModel):
     kind: EvidenceKind
     source: ValueSource
-    observed_at: AwareDatetime
+    observed_at: UtcDatetime
     description: str
     airport_icao: str | None = None
     details: dict = Field(default_factory=dict)
@@ -120,10 +157,15 @@ class FlightEvent(CanonicalModel):
     candidate_airport_source: ValueSource | None = None
     confidence: Decimal | None = Field(default=None, ge=0, le=1)
     actual_landing_icao: str | None = None
-    actual_landing_at: AwareDatetime | None = None
-    detected_at: AwareDatetime
-    confirmed_at: AwareDatetime | None = None
-    closed_at: AwareDatetime | None = None
+    actual_landing_at: UtcDatetime | None = None
+    detected_at: UtcDatetime
+    confirmed_at: UtcDatetime | None = None
+    provider_signal_observed_at: UtcDatetime | None = None
+    """Primeiro instante (na origem) em que o provedor sinalizou a diversão."""
+    provider_signal_received_at: UtcDatetime | None = None
+    """Quando o sistema recebeu esse primeiro sinal. Junto com ``detected_at``, mede a
+    latência do provedor em relação à inferência por trajetória."""
+    closed_at: UtcDatetime | None = None
     closure_reason: ClosureReason | None = None
     evidence: tuple[Evidence, ...] = ()
 
@@ -155,17 +197,17 @@ class Alert(CanonicalModel):
     id: UUID | None = None
     event_id: UUID
     status: AlertStatus
-    opened_at: AwareDatetime
-    last_updated_at: AwareDatetime
-    closes_at: AwareDatetime | None = None
-    closed_at: AwareDatetime | None = None
+    opened_at: UtcDatetime
+    last_updated_at: UtcDatetime
+    closes_at: UtcDatetime | None = None
+    closed_at: UtcDatetime | None = None
 
 
 class IngestionRun(CanonicalModel):
     id: UUID | None = None
     provider: str
-    started_at: AwareDatetime
-    finished_at: AwareDatetime | None = None
+    started_at: UtcDatetime
+    finished_at: UtcDatetime | None = None
     status: IngestionStatus = IngestionStatus.RUNNING
     flights_requested: int = 0
     snapshots_stored: int = 0

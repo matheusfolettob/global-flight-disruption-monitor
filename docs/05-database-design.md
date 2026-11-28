@@ -36,6 +36,8 @@ erDiagram
     ingestion_runs ||--o{ provider_raw_records : ""
     provider_raw_records ||--o{ flight_snapshots : ""
     flight_snapshots ||--o{ flight_positions : ""
+    flights ||--o{ flight_plans : ""
+    providers ||--o{ flight_plans : ""
     flight_events ||--o{ event_evidence : ""
     flight_events ||--o{ event_state_changes : "histórico"
     flight_events ||--o| alerts : "um alerta"
@@ -52,8 +54,9 @@ erDiagram
 | `flight_external_ids` | IDs do voo em cada provedor; um voo pode ter vários. | Único em (`provider_id`, `external_id`) |
 | `ingestion_runs` | Cada execução da coleta: início/fim, status, contagens, erros. | Índice em `started_at` |
 | `provider_raw_records` | Payload original, **só se o contrato permitir**. `expires_at` aplica a retenção. | CHECK: `payload` ou `storage_uri` |
-| `flight_snapshots` | Estado observado do voo num instante (status, destino informado, horários, pouso real). | Único em (`flight_id`, `provider_id`, `observed_at`), o que torna o reprocessamento idempotente |
+| `flight_snapshots` | Estado observado do voo num instante: status original do provedor (`provider_status_raw`), flag de diversão (`provider_reports_diversion`), destino informado, horários e pouso real. | Único em (`flight_id`, `provider_id`, `observed_at`), o que torna o reprocessamento idempotente |
 | `flight_positions` | Posições (lat/lon, altitude, velocidade, rumo). | Único em (`flight_id`, `provider_id`, `observed_at`) |
+| `flight_plans` | Rota arquivada (fixos) e alternados, **só se o provedor enviar**. Alternados nunca confirmam diversão. | Único em (`flight_id`, `provider_id`, `observed_at`) |
 | `flight_events` | Ocorrência de desvio ou retorno à origem, com estado, aeroporto candidato, confiança e pouso real. | Ver abaixo |
 | `event_evidence` | Evidências que sustentam o evento (append-only). | FK para o snapshot de origem, quando houver |
 | `event_state_changes` | Histórico de mudanças de estado, de aeroporto candidato e de confiança. | Índice em (`event_id`, `changed_at`) |
@@ -70,15 +73,33 @@ erDiagram
   (`closure_reason = 'dismissed'`, por exemplo um voo que circulou e retomou o destino).
 - **Aeroporto candidato:** `candidate_airport_id` sempre vem com `candidate_airport_source`
   (`observed` ou `inferred`). Só `observed` pode ser exibido como destino confirmado.
+- **Latência do provedor:** `provider_signal_observed_at` e `provider_signal_received_at`
+  registram o primeiro sinal explícito de diversão. Comparados com `detected_at` (inferência por
+  trajetória), medem se o provedor avisa durante o voo ou só depois do pouso.
 - **Pouso:** o estado `landed` exige `actual_landing_airport_id` e `actual_landing_at`.
 - **Encerramento:** `alerts.closes_at = actual_landing_at + 30 min`
   (`POST_LANDING_WINDOW_MINUTES`), calculado sobre o horário real do pouso, mesmo que a
   informação chegue atrasada.
 
+## Relação com os provedores avaliados
+
+O modelo continua agnóstico de fornecedor, mas cobre o que o
+[comparativo de APIs](https://claude.ai/artifact/RSzBr47ahhwx8xre9rVnrB) levantou:
+
+| Situação no provedor | Onde cabe no modelo |
+| --- | --- |
+| Flag explícita de diversão (ex.: `diverted` no AeroAPI) | `flight_snapshots.provider_reports_diversion` |
+| Destino real diferente do planejado (ex.: `destination_icao_actual` no Flightradar24) | `flight_snapshots.reported_destination_airport_id` / `actual_arrival_airport_id` |
+| Status em código próprio (ex.: `D`/`R` no Cirium) | `flight_snapshots.provider_status_raw`; o adapter traduz para a flag |
+| Voo desviado devolvido com o mesmo ID, ou continuação com outro ID | `flight_external_ids` (vários IDs por voo; um ID nunca aponta para dois voos) |
+| Rota arquivada e alternados | `flight_plans` |
+| Horários no fuso do aeroporto de diversão | Normalização para UTC no modelo canônico |
+
 ## Decisões de modelagem
 
 - **UUID** como chave primária em todas as tabelas, gerado pela aplicação.
-- **Timestamps com fuso** (`timestamptz`) em tudo. Registros observados guardam o instante na
+- **Timestamps com fuso** (`timestamptz`) em tudo, normalizados para UTC já no modelo canônico
+  (há provedores que trocam o fuso para o do aeroporto de diversão). Registros observados guardam o instante na
   origem (`observed_at`) e o de recebimento (`received_at`/`recorded_at`).
 - **Enums como texto com CHECK**, em vez de tipos `ENUM` nativos do PostgreSQL, para facilitar a
   evolução por migração.
@@ -92,6 +113,4 @@ erDiagram
 - **Retenção:** prazos de `provider_raw_records`, `flight_positions` e `flight_snapshots`
   dependem do contrato com o provedor.
 - **Particionamento de `flight_positions`:** avaliar quando houver volume real.
-- **Plano de voo e alternados:** sem tabela própria até confirmar que o provedor fornece esses
-  dados. Por enquanto entram como evidência (`flight_plan_alternate`).
 - **Carga de aeroportos:** a fonte do cadastro ainda precisa ser definida (script em `scripts/`).

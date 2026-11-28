@@ -194,7 +194,7 @@ class FlightSnapshot(Base):
     )
     observed_at: Mapped[datetime] = _ts()
     received_at: Mapped[datetime] = _ts()
-    provider_status: Mapped[str | None] = mapped_column(String(60))
+    provider_status_raw: Mapped[str | None] = mapped_column(String(120))
     provider_reports_diversion: Mapped[bool | None]
     planned_destination_airport_id: Mapped[uuid.UUID | None] = _airport_fk()
     reported_destination_airport_id: Mapped[uuid.UUID | None] = _airport_fk()
@@ -207,6 +207,31 @@ class FlightSnapshot(Base):
         # Reprocessar a mesma resposta não duplica o snapshot.
         UniqueConstraint("flight_id", "provider_id", "observed_at"),
     )
+
+
+class FlightPlan(Base):
+    """Plano de voo/rota arquivada informado pelo provedor (opcional, append-only).
+
+    ``filed_alternates_icao`` guarda alternados só se o provedor os enviar; nunca confirmam
+    uma diversão.
+    """
+
+    __tablename__ = "flight_plans"
+
+    id: Mapped[uuid.UUID] = _pk()
+    flight_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("flights.id", ondelete="CASCADE"))
+    provider_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("providers.id"))
+    observed_at: Mapped[datetime] = _ts()
+    received_at: Mapped[datetime] = _ts()
+    route_fixes: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    route_text: Mapped[str | None] = mapped_column(Text)
+    filed_alternates_icao: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+
+    __table_args__ = (UniqueConstraint("flight_id", "provider_id", "observed_at"),)
 
 
 class FlightPosition(Base):
@@ -256,6 +281,9 @@ class FlightEvent(Base):
     actual_landing_at: Mapped[datetime | None] = _ts(nullable=True)
     detected_at: Mapped[datetime] = _ts()
     confirmed_at: Mapped[datetime | None] = _ts(nullable=True)
+    # Primeiro sinal explícito do provedor: mede quanto ele demora em relação à inferência.
+    provider_signal_observed_at: Mapped[datetime | None] = _ts(nullable=True)
+    provider_signal_received_at: Mapped[datetime | None] = _ts(nullable=True)
     closed_at: Mapped[datetime | None] = _ts(nullable=True)
     closure_reason: Mapped[ClosureReason | None] = mapped_column(
         _enum(ClosureReason, "closure_reason")

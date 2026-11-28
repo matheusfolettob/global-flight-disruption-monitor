@@ -161,3 +161,21 @@ def test_duplicate_snapshot_rejected(session, flight):
         )
     with pytest.raises(IntegrityError, match="uq_flight_snapshots"):
         session.flush()
+
+
+def test_duplicate_flight_plan_rejected(session, flight):
+    provider = m.Provider(code="simulator", name="Simulador")
+    session.add(provider)
+    session.flush()
+    for _ in range(2):
+        session.add(
+            m.FlightPlan(
+                flight_id=flight.id,
+                provider_id=provider.id,
+                observed_at=NOW,
+                received_at=NOW,
+                filed_alternates_icao=["SBGL"],
+            )
+        )
+    with pytest.raises(IntegrityError, match="uq_flight_plans"):
+        session.flush()

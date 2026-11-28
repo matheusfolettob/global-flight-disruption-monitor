@@ -2,7 +2,7 @@
 
 Revision ID: 0001
 Revises:
-Create Date: 2026-11-28 21:30:42.442684
+Create Date: 2026-11-28 21:33:35.028714
 
 """
 
@@ -176,6 +176,8 @@ def upgrade() -> None:
         sa.Column("actual_landing_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("detected_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("confirmed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("provider_signal_observed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("provider_signal_received_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("closed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column(
             "closure_reason",
@@ -287,6 +289,43 @@ def upgrade() -> None:
             "provider_id",
             "external_id",
             name=op.f("uq_flight_external_ids_provider_id_external_id"),
+        ),
+    )
+    op.create_table(
+        "flight_plans",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("flight_id", sa.Uuid(), nullable=False),
+        sa.Column("provider_id", sa.Uuid(), nullable=False),
+        sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column(
+            "route_fixes",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.Column("route_text", sa.Text(), nullable=True),
+        sa.Column(
+            "filed_alternates_icao",
+            postgresql.JSONB(astext_type=sa.Text()),
+            server_default=sa.text("'[]'::jsonb"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["flight_id"],
+            ["flights.id"],
+            name=op.f("fk_flight_plans_flight_id_flights"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["provider_id"], ["providers.id"], name=op.f("fk_flight_plans_provider_id_providers")
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_flight_plans")),
+        sa.UniqueConstraint(
+            "flight_id",
+            "provider_id",
+            "observed_at",
+            name=op.f("uq_flight_plans_flight_id_provider_id_observed_at"),
         ),
     )
     op.create_table(
@@ -430,7 +469,7 @@ def upgrade() -> None:
         sa.Column("raw_record_id", sa.Uuid(), nullable=True),
         sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("received_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("provider_status", sa.String(length=60), nullable=True),
+        sa.Column("provider_status_raw", sa.String(length=120), nullable=True),
         sa.Column("provider_reports_diversion", sa.Boolean(), nullable=True),
         sa.Column("planned_destination_airport_id", sa.Uuid(), nullable=True),
         sa.Column("reported_destination_airport_id", sa.Uuid(), nullable=True),
@@ -618,6 +657,7 @@ def downgrade() -> None:
     op.drop_table("alerts")
     op.drop_index(op.f("ix_provider_raw_records_expires_at"), table_name="provider_raw_records")
     op.drop_table("provider_raw_records")
+    op.drop_table("flight_plans")
     op.drop_table("flight_external_ids")
     op.drop_index(
         "uq_flight_events_one_active_per_flight",
