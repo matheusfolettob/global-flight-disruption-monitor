@@ -83,6 +83,8 @@ flowchart LR
     E[scripts/stop.sh] --> F[Para tudo; os dados ficam]
 ```
 
+**Situação:** feito ([como rodar localmente](rodar-localmente.md)). Ainda não testado num Mac.
+
 **Entrega:** os dois scripts, imagens que funcionam em Mac com chip Apple (Q10) e o guia curto
 "como rodar localmente" (Q33).
 

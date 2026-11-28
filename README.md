@@ -57,15 +57,19 @@ scripts/           # utilitários
 
 ## Como rodar
 
-### Com Docker Compose
+### No Mac, com um comando
+
+Com o Docker Desktop aberto:
 
 ```bash
-cp .env.example .env
-docker compose up --build
+scripts/start.sh   # sobe banco, worker, API e painel
+scripts/stop.sh    # para tudo; os dados ficam guardados
 ```
 
+- Painel: http://localhost:8501
 - API: http://localhost:8000/health (documentação interativa em `/docs`)
-- Dashboard: http://localhost:8501
+
+Passo a passo em [docs/rodar-localmente.md](docs/rodar-localmente.md).
 
 ### Localmente (sem Docker)
 
@@ -81,7 +85,7 @@ uvicorn app.api.main:app --reload
 alembic upgrade head   # usa DATABASE_URL
 ```
 
-No Docker Compose, a API aplica as migrações ao subir.
+No Docker Compose, o serviço `migrate` aplica as migrações e carrega os aeroportos a cada subida.
 
 ### Testes e lint
 
