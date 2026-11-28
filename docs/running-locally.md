@@ -54,15 +54,78 @@ and result of the last cycle.
 
 ## Using Flightradar24
 
-1. In `.env`, fill in `FR24_API_TOKEN` and keep `FR24_ENV=sandbox`. The sandbox token uses the
-   same address and returns fixed data at no cost.
-2. Check the connection without storing anything:
+### Live, with the whole Vueling fleet
+
+1. In `.env`:
+   ```
+   PROVIDER=flightradar24
+   FR24_API_TOKEN=<production token>
+   FR24_ENV=production
+   FR24_COLLECTION=summary
+   FR24_DAILY_CREDIT_CAP=15000
+   POLLING_INTERVAL_MINUTES=15
+   SIMULATOR_HEAD_START_MINUTES=0
+   ```
+2. Check once without storing anything (costs a few hundred credits: the first query looks
+   4 h back to find flights already in the air):
    `docker compose run --rm worker python -m app.providers.fr24.check`.
-   It shows how many flights came back and how each one was read.
-3. If it looks fine, switch to `PROVIDER=flightradar24` and run `scripts/start.sh` again.
-4. For real data: a production token and `FR24_ENV=production`. Each cycle makes one live
-   positions call and fetches summaries in batches of 15 flights; the full track is only
-   requested when a diversion is suspected (at most 20 per cycle).
+3. `scripts/stop.sh` and `scripts/start.sh`.
+4. Follow the credits at `localhost:8000/summary` (`fr24_credits_24h` and `fr24_credit_cap`)
+   or in the worker log: `docker compose logs -f worker | grep credits`.
+
+How it collects (`FR24_COLLECTION=summary`): every cycle, one flight summary light query finds
+the Vueling flights of the last minutes, and the flights already known and still flying are
+followed by id. Each flight costs 1 credit per cycle; with about 100 flights in the air that
+is roughly 10,000 credits a day (estimate). There are no live positions in this mode, so the
+map shows no aircraft; detection relies on the destination FR24 reports (`dest_icao_actual`),
+and the full track (40 credits) is only fetched for flights with an open alert.
+
+**Credit cap:** before each cycle the worker reads the credits spent in the last 24 h
+(FR24 `/api/usage`, or its own estimate if higher). At `FR24_DAILY_CREDIT_CAP` it stops
+collecting and the cycle shows the error "daily credit cap reached"; it resumes on its own
+when the 24 h total drops. To go back to fictional data: `PROVIDER=simulator`.
+
+### Collection method (switch in the dashboard)
+
+The dashboard has a selector for how data is collected. The change takes effect on the next
+cycle, with no restart; every cycle and every alert records the method that produced it, so
+the two can be compared later (`GET /alerts?method=fr24` or `?method=hybrid`).
+
+- **Flightradar24 only** (`fr24`, the default): every cycle reads the flight summary of every
+  Vueling flight in the air. About 2 credits per flight per cycle.
+- **Flightradar24 + OpenSky** (`hybrid`): OpenSky positions every 2 min feed the map and the
+  trajectory detection; Flightradar24 finds each flight once and then reads again only
+  flights with an open event. About 1,000 FR24 credits a day plus about 2,900 OpenSky credits.
+
+The FR24 daily cap (`FR24_DAILY_CREDIT_CAP`) applies in both. OpenSky has its own limit:
+4,000 credits a day on a Standard account, reset at 00:00 UTC. The monitor reads the credits
+left after each call, shows them in the dashboard and pauses positions when fewer than
+`OPENSKY_CREDIT_RESERVE` (200) are left.
+
+To make the hybrid method available (one time):
+
+1. Create a free account at [opensky-network.org](https://opensky-network.org) and sign in.
+2. Open your account page, go to **API Client** and create a client.
+3. Copy its client id and client secret into `.env`:
+   ```
+   OPENSKY_CLIENT_ID=your-client-id
+   OPENSKY_CLIENT_SECRET=your-client-secret
+   ```
+4. Restart: `./scripts/stop.sh` and then `./scripts/start.sh`.
+
+Until then the dashboard shows the hybrid option as unavailable.
+
+### One day of real operation (test)
+
+To look for real diversions in a past day (last 30 days) without storing anything:
+
+```
+docker compose run --rm worker python -m app.providers.fr24.day_report --date 2026-11-27 --to BCN
+```
+
+It first shows how many flights match and the estimated cost (2 credits per flight; about
+1,400 for a full Vueling day, fewer with `--to`), asks before spending, and then lists the
+flights whose actual destination differs from the planned one, plus the credits spent.
 
 The `.env` never goes to GitHub. `AEROAPI_KEY` is for package 6 (cross-check).
 

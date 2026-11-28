@@ -23,6 +23,13 @@ from app.domain.enums import AlertStatus, IngestionStatus, ValueSource
 from app.domain.models import confidence_band
 from app.repositories import models as m
 
+# Which collection method a stored position comes from, by the provider that sent it.
+METHOD_BY_POSITION_PROVIDER = {
+    "opensky": "hybrid",
+    "flightradar24": "fr24",
+    "simulator": "simulator",
+}
+
 
 def _airport(a: m.Airport | None) -> AirportOut | None:
     if a is None:
@@ -121,6 +128,7 @@ def _item(session: Session, row) -> AlertItem:
         closure_reason=event.closure_reason.value if event.closure_reason else None,
         last_data_at=last_data_at,
         position=_last_position(session, flight.id),
+        collection_method=event.collection_method,
     )
 
 
@@ -131,8 +139,11 @@ def list_alerts(
     date_from: date | None = None,
     date_to: date | None = None,
     limit: int = 500,
+    method: str | None = None,
 ) -> list[AlertItem]:
     stmt = _base_query()
+    if method:
+        stmt = stmt.where(m.FlightEvent.collection_method == method)
     if status is not None:
         stmt = stmt.where(m.Alert.status == status)
     if airline:
@@ -223,6 +234,9 @@ def live_flights(session: Session, max_age_minutes: int = 45) -> list[LiveFlight
         .where(m.Alert.status == AlertStatus.ACTIVE)
         .subquery()
     )
+    method_by_provider = {
+        p.id: METHOD_BY_POSITION_PROVIDER.get(p.code) for p in session.scalars(select(m.Provider))
+    }
     rows = session.execute(
         select(m.Flight, pos, origin, planned, active.c.alert_id, active.c.state)
         .join(pos, pos.flight_id == m.Flight.id)
@@ -242,6 +256,7 @@ def live_flights(session: Session, max_age_minutes: int = 45) -> list[LiveFlight
             position=_position(p),
             alert_id=alert_id,
             alert_state=state.value if state else None,
+            collection_method=method_by_provider.get(p.provider_id),
         )
         for flight, p, o, d, alert_id, state in rows
     ]

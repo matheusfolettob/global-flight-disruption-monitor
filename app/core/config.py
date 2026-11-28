@@ -28,7 +28,29 @@ class Settings(BaseSettings):
     # Só um rótulo: o que define sandbox ou produção é o próprio token (mesma URL).
     # sandbox: dados fixos, sem custo. production: dados reais, consome créditos do Explorer.
     fr24_env: Literal["sandbox", "production"] = "sandbox"
+    # How the FR24 cycle collects: "summary" (flight summary light, 1 credit per flight, no
+    # live positions) or "positions" (live positions full, 8 credits per flight).
+    fr24_collection: Literal["summary", "positions"] = "summary"
+    # Pause FR24 collection once the last 24 h spent this many credits (0 = no cap).
+    fr24_daily_credit_cap: int = 15000
+    # Credits in the FR24 plan per month (Explorer account shows 60,000), for the dashboard meter.
+    fr24_monthly_allowance: int = 60000
     aeroapi_key: SecretStr | None = None
+
+    # OpenSky Network (free live positions for the map and trajectory detection). Create an API
+    # client in your OpenSky account; empty = OpenSky off.
+    opensky_client_id: str | None = None
+    opensky_client_secret: SecretStr | None = None
+    opensky_interval_minutes: int = 2
+    # Bounding box lamin,lomin,lamax,lomax: Europe, Canaries and North Africa (4 credits/call).
+    opensky_bbox: str = "27,-19,62,33"
+    # OpenSky daily allowance (Standard account: 4,000) and the reserve kept untouched: positions
+    # pause when fewer credits than this are left today.
+    opensky_daily_credits: int = 4000
+    opensky_credit_reserve: int = 200
+
+    # Collection method used until one is picked in the dashboard: "fr24" or "hybrid".
+    collection_method: Literal["fr24", "hybrid"] = "fr24"
 
     # Instante de decolagem de referência dos cenários do simulador. Vazio = quando o
     # worker sobe (os cenários acontecem "ao vivo" a partir daí).
@@ -44,7 +66,6 @@ class Settings(BaseSettings):
 
     # Evento sem pouso informado é encerrado após este tempo sem dados do voo (D16).
     stale_event_timeout_minutes: int = 180
-
 
 
 @lru_cache

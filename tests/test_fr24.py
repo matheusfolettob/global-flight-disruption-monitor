@@ -57,6 +57,9 @@ SUMMARY = {
 }
 
 
+USED = [0]
+
+
 def make_client(handler):
     return FR24Client(
         "token",
@@ -73,6 +76,15 @@ def recorded(calls):
         if path.endswith("/flight-summary/full"):
             ids = request.url.params["flight_ids"].split(",")
             return httpx.Response(200, json={"data": [SUMMARY[i] for i in ids if i in SUMMARY]})
+        if path.endswith("/flight-summary/light"):
+            if "flight_ids" in request.url.params:
+                ids = request.url.params["flight_ids"].split(",")
+                return httpx.Response(200, json={"data": [SUMMARY[i] for i in ids if i in SUMMARY]})
+            return httpx.Response(200, json={"data": [SUMMARY["39a0b1c2"]]})
+        if path.endswith("/usage"):
+            return httpx.Response(
+                200, json={"data": [{"endpoint": "x", "request_count": 1, "credits": USED[0]}]}
+            )
         if path.endswith("/flight-tracks"):
             return httpx.Response(200, json={"data": [{"fr24_id": "x", "tracks": LIVE}]})
         return httpx.Response(404)
@@ -91,7 +103,7 @@ def test_path_headers_and_airline_filter():
 
 
 def test_live_flight_with_changed_destination_becomes_snapshot():
-    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"])
+    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], collection="positions")
     (s,) = provider.fetch_snapshots(NOW)
     assert (s.key.airline_code, s.key.flight_number, s.key.origin_icao) == ("VLG", "1234", "LEMD")
     assert s.key.operational_date.isoformat() == "2026-11-28"
@@ -105,9 +117,10 @@ def test_live_flight_with_changed_destination_becomes_snapshot():
 
 def test_flight_that_left_live_list_is_followed_until_landing():
     calls = []
-    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"])
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"], collection="positions")
     provider._last_live["39a0ffff"] = NOW.replace(hour=17)
     snapshots = {s.external_ref.external_id: s for s in provider.fetch_snapshots(NOW)}
+    calls = [c for c in calls if not c.url.path.endswith("/usage")]
     landed = snapshots["39a0ffff"]
     assert landed.actual_arrival_icao == "LERS"
     assert landed.actual_arrival_at == datetime(2026, 11, 28, 17, 10, tzinfo=UTC)
@@ -131,3 +144,95 @@ def test_flight_number_from_flight_or_callsign():
     assert flight_number({"flight": "VY1234"}, "VLG") == "1234"
     assert flight_number({"flight": None, "callsign": "VLG24CL"}, "VLG") == "24CL"
     assert flight_number({"flight": None, "callsign": "IBE123"}, "VLG") is None
+
+
+def test_day_report_lists_diversions(monkeypatch, capsys):
+    from datetime import date, timedelta
+
+    from app.providers.fr24 import day_report
+
+    rows = [
+        {"fr24_id": "a", "flight": "VY1000", "orig_icao": "LEMD", "dest_icao": "LEBL",
+         "dest_icao_actual": "LEGE", "flight_ended": True},
+        {"fr24_id": "b", "flight": "VY1001", "orig_icao": "LEMD", "dest_icao": "LEBL",
+         "dest_icao_actual": "LEBL", "flight_ended": True},
+    ]  # fmt: skip
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path.endswith("/count"):
+            first = "T00:00:00" in request.url.params["flight_datetime_from"]
+            return httpx.Response(200, json={"record_count": 2 if first else 0})
+        if request.url.path.endswith("/usage"):
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"data": rows})
+
+    http = httpx.Client(base_url="https://fr24.test", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(day_report, "FR24Client", lambda token: FR24Client(token, http=http))
+    monkeypatch.setattr(day_report, "_iata", lambda icao: {"LEGE": "GRO"}.get(icao, icao))
+    monkeypatch.setenv("FR24_API_TOKEN", "x")
+    day_report.get_settings.cache_clear()
+    yesterday = (date.today() - timedelta(1)).isoformat()
+    assert day_report.main(["--date", yesterday, "--to", "BCN", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "Flights found: 2. Estimated cost: about 15 credits." in out
+    assert "Diversions: 1." in out and "landed at GRO" in out
+    assert seen.count("/api/flight-summary/light") == 1
+    day_report.get_settings.cache_clear()
+
+
+def test_summary_mode_finds_flights_and_follows_known_ones():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"])
+    provider._rows["39a0ffff"] = {**SUMMARY["39a0ffff"], "flight_ended": False}
+    snapshots = {s.external_ref.external_id: s for s in provider.fetch_snapshots(NOW)}
+    paths = [c.url.path for c in calls]
+    assert paths == ["/api/usage", "/api/flight-summary/light", "/api/flight-summary/light"]
+    window = calls[1].url.params
+    assert window["operating_as"] == "VLG" and window["flight_datetime_to"] == "2026-11-28T18:00:00"
+    assert calls[2].url.params["flight_ids"] == "39a0ffff"
+    assert snapshots["39a0b1c2"].position is None
+    assert snapshots["39a0ffff"].actual_arrival_icao == "LERS"
+    # The landed flight is no longer followed; the live one is.
+    assert set(provider._rows) == {"39a0b1c2"}
+    # 1 credit per returned flight.
+    assert provider.client.estimated_credits_24h() == 2
+
+
+def test_daily_credit_cap_pauses_collection():
+    USED[0] = 15000
+    try:
+        provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], daily_credit_cap=15000)
+        with pytest.raises(ProviderError, match="credit cap"):
+            provider.fetch_snapshots(NOW)
+        assert provider.credits_24h == 15000
+    finally:
+        USED[0] = 0
+
+
+def test_credit_meter_only_with_fr24(monkeypatch):
+    from app.api import credits
+    from app.core.config import Settings
+
+    assert credits.fr24_credits_24h(Settings(_env_file=None)) is None
+    monkeypatch.setattr(credits, "_cache", {})  # fresh cache for this test
+    import app.providers.fr24.client as client_mod
+
+    monkeypatch.setattr(client_mod.FR24Client, "credits_used", lambda self, period: 1234)
+    settings = Settings(_env_file=None, provider="flightradar24", fr24_api_token="x")
+    assert credits.fr24_credits_24h(settings) == 1234
+    assert credits.fr24_credits_month(settings) == 1234
+
+
+def test_suspects_mode_only_rereads_flights_with_open_events():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"], follow="suspects")
+    provider._rows["39a0ffff"] = {**SUMMARY["39a0ffff"], "flight_ended": False}
+    snapshots = provider.fetch_snapshots(NOW)
+    # No follow-up call: the known flight is reused from the cache, at no cost.
+    assert [c.url.path for c in calls] == ["/api/usage", "/api/flight-summary/light"]
+    assert {s.external_ref.external_id for s in snapshots} == {"39a0b1c2", "39a0ffff"}
+    provider.watch = {"39a0ffff"}
+    provider.fetch_snapshots(NOW)
+    assert calls[-1].url.params["flight_ids"] == "39a0ffff"

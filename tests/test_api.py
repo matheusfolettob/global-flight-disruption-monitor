@@ -35,7 +35,12 @@ def client():
     # Ciclos a cada 15 min até t=45: DIVERSION confirmada e ainda ativa.
     for t in range(-30, 46, 15):
         with Session(engine, expire_on_commit=False) as session:
-            run_cycle(session, provider, ANCHOR + timedelta(minutes=t), CycleSettings())
+            run_cycle(
+                session,
+                provider,
+                ANCHOR + timedelta(minutes=t),
+                CycleSettings(collection_method="simulator"),
+            )
 
     def override():
         with Session(engine) as session:
@@ -114,3 +119,48 @@ def test_dashboard_is_served_at_root(client):
     assert "Global Flight Disruption Monitor" in page.text
     assert client.get("/app.js").status_code == 200
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_alerts_carry_and_filter_by_collection_method(client):
+    items = client.get("/alerts").json()
+    assert items and all(a["collection_method"] == "simulator" for a in items)
+    assert client.get("/alerts?method=fr24").json() == []
+    assert len(client.get("/alerts?method=simulator").json()) == len(items)
+    assert all(f["collection_method"] == "simulator" for f in client.get("/flights/live").json())
+    assert client.get("/summary").json()["collection_method"] == "simulator"
+
+
+def test_collection_method_with_simulator(client):
+    body = client.get("/collection-method").json()
+    assert body["active"] == "simulator"
+    available = {o["id"]: o["available"] for o in body["options"]}
+    assert available == {"fr24": False, "hybrid": False, "simulator": True}
+    assert client.put("/collection-method", json={"method": "fr24"}).status_code == 409
+    assert client.put("/collection-method", json={"method": "nope"}).status_code == 400
+
+
+def test_collection_method_switch_with_fr24(client, monkeypatch):
+    import app.api.main as api
+    from app.core.config import Settings
+
+    fr24 = Settings(provider="flightradar24", fr24_api_token="t", collection_method="fr24")
+    monkeypatch.setattr(api, "get_settings", lambda: fr24)
+    body = client.get("/collection-method").json()
+    assert body["active"] == "fr24"
+    hybrid = {o["id"]: o for o in body["options"]}["hybrid"]
+    assert hybrid["available"] is False and "OPENSKY_CLIENT_ID" in hybrid["unavailable_reason"]
+    assert client.put("/collection-method", json={"method": "hybrid"}).status_code == 409
+
+    both = Settings(
+        provider="flightradar24",
+        fr24_api_token="t",
+        opensky_client_id="id",
+        opensky_client_secret="secret",
+    )
+    monkeypatch.setattr(api, "get_settings", lambda: both)
+    response = client.put("/collection-method", json={"method": "hybrid"})
+    assert response.status_code == 200 and response.json()["active"] == "hybrid"
+    assert client.get("/collection-method").json()["active"] == "hybrid"
+    # Without OpenSky configured the stored choice falls back to fr24.
+    monkeypatch.setattr(api, "get_settings", lambda: fr24)
+    assert client.get("/collection-method").json()["active"] == "fr24"

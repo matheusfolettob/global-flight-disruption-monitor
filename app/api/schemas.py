@@ -30,6 +30,23 @@ class Summary(BaseModel):
     active_alerts: int
     last_cycle_at: datetime | None
     last_cycle_status: str | None
+    fr24_credits_24h: int | None = None
+    """FR24 credits spent in the last 24 h (FR24 /api/usage); None when FR24 is not in use."""
+    fr24_credit_cap: int | None = None
+    """Daily cap set in FR24_DAILY_CREDIT_CAP; collection pauses when it is reached."""
+    fr24_credits_month: int | None = None
+    """FR24 credits spent in the last 30 days (FR24 /api/usage?period=30d)."""
+    fr24_monthly_allowance: int | None = None
+    """Credits the FR24 plan gives per month (FR24_MONTHLY_ALLOWANCE)."""
+    collection_method: str | None = None
+    """Collection method the next cycle uses: fr24, hybrid or simulator."""
+    opensky_credits_remaining: int | None = None
+    """OpenSky credits left today (X-Rate-Limit-Remaining of the last call); None if unknown."""
+    opensky_daily_credits: int | None = None
+    """OpenSky daily allowance (OPENSKY_DAILY_CREDITS); shown only when OpenSky is configured."""
+    opensky_credit_reserve: int | None = None
+    """Positions pause when fewer OpenSky credits than this are left today."""
+    opensky_remaining_at: datetime | None = None
 
 
 class AlertItem(BaseModel):
@@ -57,6 +74,8 @@ class AlertItem(BaseModel):
     last_data_at: datetime | None
     """Latest data received for the flight; the dashboard shows 'updated X min ago' (Q18)."""
     position: PositionOut | None
+    collection_method: str | None = None
+    """Method active when the event was detected (fr24, hybrid, simulator); None for older ones."""
 
 
 class StateChangeOut(BaseModel):
@@ -95,3 +114,23 @@ class LiveFlight(BaseModel):
     alert_id: uuid.UUID | None
     """The flight's active alert, if any; the map colors the plane by the alert's phase."""
     alert_state: str | None
+    collection_method: str | None = None
+    """Method that produced the latest position: hybrid when it came from OpenSky."""
+
+
+class CollectionMethodOption(BaseModel):
+    id: str
+    label: str
+    description: str
+    credits_note: str
+    available: bool
+    unavailable_reason: str | None
+
+
+class CollectionMethodState(BaseModel):
+    active: str
+    options: list[CollectionMethodOption]
+
+
+class CollectionMethodChange(BaseModel):
+    method: str

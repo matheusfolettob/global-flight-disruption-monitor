@@ -20,28 +20,35 @@ def main() -> int:
     settings = get_settings()
     token = settings.fr24_api_token.get_secret_value() if settings.fr24_api_token else ""
     if not token:
-        print("FR24_API_TOKEN está vazio no .env.")
+        print("FR24_API_TOKEN is empty in .env.")
         return 1
     client = FR24Client(token)
-    provider = Flightradar24Provider(client, settings.monitored_airlines.split(","))
-    print(f"Token: {settings.fr24_env}; companhias: {provider.airlines}")
+    provider = Flightradar24Provider(
+        client,
+        settings.monitored_airlines.split(","),
+        collection=settings.fr24_collection,
+        daily_credit_cap=settings.fr24_daily_credit_cap,
+        interval_minutes=settings.polling_interval_minutes,
+    )
+    print(
+        f"Token: {settings.fr24_env}; airlines: {provider.airlines}; "
+        f"collection: {provider.collection}"
+    )
     try:
-        live = client.live_positions(provider.airlines)
-        print(f"Posições ao vivo: {len(live)} voos.")
         snapshots = provider.fetch_snapshots(datetime.now(UTC))
     except ProviderError as exc:
-        print(f"Falhou: {exc}")
+        print(f"Failed: {exc}")
         return 1
-    print(f"Voos traduzidos: {len(snapshots)} (chamadas feitas: {client.calls})")
+    print(f"Credits in the last 24 h before this check: {provider.credits_24h}")
+    print(f"This check cost about {client.estimated_credits_24h()} credits.")
+    print(f"Flights read: {len(snapshots)} (calls made: {client.calls})")
     for s in snapshots[:10]:
         pos = s.position
         print(
             f"- {s.key.airline_code} {s.key.flight_number} {s.key.origin_icao} -> "
-            f"{s.planned_destination_icao} (FR24 mostra {s.reported_destination_icao})"
-            + (f" em {pos.latitude:.2f},{pos.longitude:.2f} alt {pos.altitude_ft}" if pos else "")
+            f"{s.planned_destination_icao} (FR24 shows {s.reported_destination_icao})"
+            + (f" at {pos.latitude:.2f},{pos.longitude:.2f} alt {pos.altitude_ft}" if pos else "")
         )
-    if live and not snapshots:
-        print("Vieram voos, mas nenhum tinha companhia, origem e número. Mande este resultado.")
     return 0
 
 

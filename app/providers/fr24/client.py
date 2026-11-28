@@ -10,6 +10,8 @@ o que muda é só o token. Validado no Mac do Matheus em 28/11/2026.
 """
 
 import logging
+from collections import deque
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -24,6 +26,16 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://fr24api.flightradar24.com"
 MAX_IDS_PER_CALL = 15  # limite do SDK para listas em query string
+
+# Credits per returned flight (FR24 credit table, Explorer plan). An empty answer costs 1.
+CREDITS_PER_ROW = {
+    "/live/flight-positions/full": 8,
+    "/live/flight-positions/light": 6,
+    "/flight-summary/full": 2,
+    "/flight-summary/light": 1,
+    "/flight-tracks": 40,
+    "/usage": 0,
+}
 
 
 class FR24Client:
@@ -43,6 +55,28 @@ class FR24Client:
         }
         self.calls = 0
         """Chamadas feitas desde o início do processo (para acompanhar o gasto de créditos)."""
+        self._spent: deque[tuple[datetime, int]] = deque()
+        """Estimated credits per call, to enforce the daily cap even if /usage lags."""
+
+    def _charge(self, path: str, rows: int) -> None:
+        per_row = CREDITS_PER_ROW.get(path, 1)
+        if per_row:
+            self._spent.append((datetime.now(UTC), per_row * rows if rows else 1))
+
+    def estimated_credits_24h(self) -> int:
+        """Credits this process estimates it spent in the last 24 h."""
+        cutoff = datetime.now(UTC) - timedelta(hours=24)
+        while self._spent and self._spent[0][0] < cutoff:
+            self._spent.popleft()
+        return sum(c for _, c in self._spent)
+
+    def credits_used_24h(self) -> int:
+        """Credits spent in the last 24 h according to FR24 (/api/usage)."""
+        return self.credits_used("24h")
+
+    def credits_used(self, period: str) -> int:
+        """Credits spent in the period (24h, 7d, 30d, 1y) according to FR24 (/api/usage)."""
+        return sum(int(r.get("credits", 0)) for r in self.usage(period))
 
     def _get(self, path: str, params: dict) -> list[dict]:
         url = f"{self.prefix}{path}"
@@ -68,7 +102,9 @@ class FR24Client:
         if status >= 400:
             raise ProviderError(f"FR24 {url}: erro {status}: {response.text[:300]}")
         body = response.json()
-        return body.get("data") or [] if isinstance(body, dict) else []
+        rows = body.get("data") or [] if isinstance(body, dict) else []
+        self._charge(path, len(rows))
+        return rows
 
     def live_positions(self, operating_as: list[str]) -> list[dict]:
         return self._get("/live/flight-positions/full", {"operating_as": ",".join(operating_as)})
@@ -79,6 +115,32 @@ class FR24Client:
             chunk = fr24_ids[i : i + MAX_IDS_PER_CALL]
             rows.extend(self._get("/flight-summary/full", {"flight_ids": ",".join(chunk)}))
         return rows
+
+    def summary_light(self, params: dict) -> list[dict]:
+        """Flight summary light: 1 credit per live flight, 2 per flight up to 30 days old."""
+        return self._get("/flight-summary/light", params)
+
+    def summary_light_by_ids(self, fr24_ids: list[str]) -> list[dict]:
+        # The flight summary guide allows at most 10 ids per query (the OpenAPI says 15).
+        rows: list[dict] = []
+        for i in range(0, len(fr24_ids), 10):
+            chunk = fr24_ids[i : i + 10]
+            rows.extend(self.summary_light({"flight_ids": ",".join(chunk)}))
+        return rows
+
+    def summary_count(self, params: dict) -> int:
+        """How many flights a summary query would return (15% of the full cost, min 1)."""
+        url = f"{self.prefix}/flight-summary/count"
+        self.calls += 1
+        response = self._http.get(url, params=params, headers=self._headers)
+        self._spent.append((datetime.now(UTC), 1))
+        if response.status_code >= 400:
+            raise ProviderError(f"FR24 {url}: erro {response.status_code}: {response.text[:300]}")
+        return int(response.json().get("record_count", 0))
+
+    def usage(self, period: str = "24h") -> list[dict]:
+        """Credits spent per endpoint in the period (24h, 7d, 30d, 1y)."""
+        return self._get("/usage", {"period": period})
 
     def flight_track(self, fr24_id: str) -> list[dict]:
         data = self._get("/flight-tracks", {"flight_id": fr24_id})
