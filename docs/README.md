@@ -16,7 +16,7 @@
 
 Plano de implementação: [roadmap.md](roadmap.md). Escopos do MVP local, em pacotes com fluxograma: [escopos.md](escopos.md). Decisões do Matheus: [decisoes.md](decisoes.md).
 
-Como rodar no Mac: [rodar-localmente.md](rodar-localmente.md).
+Como rodar no Mac: [rodar-localmente.md](rodar-localmente.md). Telas do painel: [telas-do-painel.md](telas-do-painel.md).
 
 Simulador de provedor e cenários de teste: [simulador.md](simulador.md).
 

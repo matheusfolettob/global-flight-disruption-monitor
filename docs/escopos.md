@@ -101,6 +101,8 @@ flowchart TD
     A --> H[Histórico: tudo, com filtro<br/>por data e companhia]
 ```
 
+**Situação:** feito ([telas do painel](telas-do-painel.md)).
+
 **Entrega:** os endpoints da API que o painel usa (alertas ativos, detalhe e histórico) e a
 tela em Streamlit. Mostra só alertas, nada de voos sem alerta (Q20), e não tem exportação
 para CSV (Q22). Inclui o guia curto "telas do painel" (Q33).

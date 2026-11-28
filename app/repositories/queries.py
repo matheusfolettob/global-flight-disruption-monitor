@@ -1,0 +1,193 @@
+"""Consultas de leitura para a API do painel (pacote 4).
+
+Só leem o banco; quem grava é o ciclo de alertas (``app.alerts.cycle``).
+"""
+
+import uuid
+from datetime import UTC, date, datetime, time, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, aliased
+
+from app.api.schemas import (
+    AirportOut,
+    AlertDetail,
+    AlertItem,
+    EvidenceOut,
+    PositionOut,
+    StateChangeOut,
+    Summary,
+)
+from app.domain.enums import AlertStatus, IngestionStatus, ValueSource
+from app.domain.models import confidence_band
+from app.repositories import models as m
+
+
+def _airport(a: m.Airport | None) -> AirportOut | None:
+    if a is None:
+        return None
+    return AirportOut(
+        icao=a.icao_code, iata=a.iata_code, name=a.name, latitude=a.latitude, longitude=a.longitude
+    )
+
+
+def summary(session: Session) -> Summary:
+    last_run = session.scalar(
+        select(m.IngestionRun)
+        .where(m.IngestionRun.status != IngestionStatus.RUNNING)
+        .order_by(m.IngestionRun.started_at.desc())
+        .limit(1)
+    )
+    active = session.scalar(
+        select(func.count()).select_from(m.Alert).where(m.Alert.status == AlertStatus.ACTIVE)
+    )
+    return Summary(
+        flights_tracked=last_run.flights_requested if last_run else 0,
+        active_alerts=active or 0,
+        last_cycle_at=last_run.finished_at if last_run else None,
+        last_cycle_status=last_run.status.value if last_run else None,
+    )
+
+
+def _base_query():
+    origin = aliased(m.Airport)
+    planned = aliased(m.Airport)
+    candidate = aliased(m.Airport)
+    landing = aliased(m.Airport)
+    last_data = (
+        select(func.max(m.FlightSnapshot.observed_at))
+        .where(m.FlightSnapshot.flight_id == m.Flight.id)
+        .correlate(m.Flight)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(m.Alert, m.FlightEvent, m.Flight, origin, planned, candidate, landing, last_data)
+        .join(m.FlightEvent, m.Alert.event_id == m.FlightEvent.id)
+        .join(m.Flight, m.FlightEvent.flight_id == m.Flight.id)
+        .join(origin, m.Flight.origin_airport_id == origin.id)
+        .outerjoin(planned, m.FlightEvent.planned_destination_airport_id == planned.id)
+        .outerjoin(candidate, m.FlightEvent.candidate_airport_id == candidate.id)
+        .outerjoin(landing, m.FlightEvent.actual_landing_airport_id == landing.id)
+    )
+    return stmt
+
+
+def _last_position(session: Session, flight_id: uuid.UUID) -> PositionOut | None:
+    p = session.scalar(
+        select(m.FlightPosition)
+        .where(m.FlightPosition.flight_id == flight_id)
+        .order_by(m.FlightPosition.observed_at.desc())
+        .limit(1)
+    )
+    return _position(p) if p else None
+
+
+def _position(p: m.FlightPosition) -> PositionOut:
+    return PositionOut(
+        observed_at=p.observed_at,
+        latitude=p.latitude,
+        longitude=p.longitude,
+        altitude_ft=p.altitude_ft,
+        on_ground=p.on_ground,
+    )
+
+
+def _item(session: Session, row) -> AlertItem:
+    alert, event, flight, origin, planned, candidate, landing, last_data_at = row
+    return AlertItem(
+        id=alert.id,
+        status=alert.status.value,
+        airline_code=flight.airline_code,
+        flight_number=flight.flight_number,
+        operational_date=flight.operational_date,
+        event_type=event.type.value,
+        state=event.state.value,
+        origin=_airport(origin),
+        planned_destination=_airport(planned),
+        candidate_airport=_airport(candidate),
+        # Só o aeroporto informado (pelo provedor ou visto no solo) é confirmado.
+        candidate_confirmed=event.candidate_airport_source == ValueSource.OBSERVED,
+        confidence=float(event.confidence) if event.confidence is not None else None,
+        confidence_band=(b.value if (b := confidence_band(event.confidence)) else None),
+        actual_landing_airport=_airport(landing),
+        actual_landing_at=event.actual_landing_at,
+        detected_at=event.detected_at,
+        opened_at=alert.opened_at,
+        closes_at=alert.closes_at,
+        closed_at=alert.closed_at,
+        closure_reason=event.closure_reason.value if event.closure_reason else None,
+        last_data_at=last_data_at,
+        position=_last_position(session, flight.id),
+    )
+
+
+def list_alerts(
+    session: Session,
+    status: AlertStatus | None = None,
+    airline: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 500,
+) -> list[AlertItem]:
+    stmt = _base_query()
+    if status is not None:
+        stmt = stmt.where(m.Alert.status == status)
+    if airline:
+        stmt = stmt.where(m.Flight.airline_code == airline.upper())
+    if date_from:
+        stmt = stmt.where(m.Alert.opened_at >= datetime.combine(date_from, time.min, tzinfo=UTC))
+    if date_to:
+        end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=UTC)
+        stmt = stmt.where(m.Alert.opened_at < end)
+    stmt = stmt.order_by(m.Alert.opened_at.desc()).limit(limit)
+    return [_item(session, row) for row in session.execute(stmt)]
+
+
+def get_alert(session: Session, alert_id: uuid.UUID) -> AlertDetail | None:
+    row = session.execute(_base_query().where(m.Alert.id == alert_id)).first()
+    if row is None:
+        return None
+    item = _item(session, row)
+    event: m.FlightEvent = row[1]
+    track = session.scalars(
+        select(m.FlightPosition)
+        .where(m.FlightPosition.flight_id == event.flight_id)
+        .order_by(m.FlightPosition.observed_at)
+    ).all()
+    airport_ids = {c.candidate_airport_id for c in event.state_changes} | {
+        e.airport_id for e in event.evidence
+    }
+    airport_ids.discard(None)
+    airports = (
+        {a.id: a for a in session.scalars(select(m.Airport).where(m.Airport.id.in_(airport_ids)))}
+        if airport_ids
+        else {}
+    )
+    return AlertDetail(
+        **item.model_dump(),
+        track=[_position(p) for p in track],
+        timeline=[
+            StateChangeOut(
+                changed_at=c.changed_at,
+                from_state=c.from_state.value if c.from_state else None,
+                to_state=c.to_state.value,
+                candidate_icao=(
+                    airports[c.candidate_airport_id].icao_code if c.candidate_airport_id else None
+                ),
+                candidate_confirmed=c.candidate_airport_source == ValueSource.OBSERVED,
+                confidence=float(c.confidence) if c.confidence is not None else None,
+                reason=c.reason,
+            )
+            for c in sorted(event.state_changes, key=lambda c: c.changed_at)
+        ],
+        evidence=[
+            EvidenceOut(
+                kind=e.kind.value,
+                source=e.source.value,
+                observed_at=e.observed_at,
+                airport_icao=airports[e.airport_id].icao_code if e.airport_id else None,
+                description=e.description,
+            )
+            for e in sorted(event.evidence, key=lambda e: e.observed_at)
+        ],
+    )
