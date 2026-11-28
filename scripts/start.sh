@@ -17,6 +17,7 @@ if [[ ! -f .env ]]; then
   echo "Criei o .env a partir do .env.example. Coloque as chaves dos provedores nele quando tiver."
 fi
 
+# --build só refaz o que mudou: as dependências ficam em cache (ver Dockerfile).
 docker compose up -d --build
 
 echo
