@@ -4,7 +4,6 @@ import pytest
 
 from app.core.config import Settings
 from app.domain.models import FlightSnapshot
-from app.ingestion.worker import run_cycle
 from app.providers.registry import build_provider
 from app.providers.simulator.airports import AIRPORTS
 from app.providers.simulator.provider import SimulatorProvider
@@ -166,8 +165,3 @@ def test_registry_builds_simulator():
 def test_registry_rejects_unknown_provider():
     with pytest.raises(ValueError):
         build_provider(Settings(_env_file=None, provider="aeroapi"))
-
-
-def test_worker_cycle_counts_snapshots(sim):
-    assert run_cycle(sim, now=at(20)) == len(DEFAULT_SCENARIOS)
-    assert run_cycle(sim, now=at(-120)) == 0

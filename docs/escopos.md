@@ -44,6 +44,9 @@ flowchart TD
     H --> I[Registra o ciclo: horário, contagens e erros]
 ```
 
+**Situação:** feito (`app/alerts/cycle.py`). Por enquanto cada voo tem no máximo uma
+ocorrência; uma segunda diversão no mesmo voo fica para depois do MVP.
+
 **Entrega:** o worker roda com o simulador, e o banco fica com os alertas corretos dos
 cenários. **Testes:** ciclo repetido sem duplicar e reinício no meio de um evento (Q26).
 

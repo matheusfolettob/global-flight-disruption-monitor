@@ -1,38 +1,46 @@
-"""Worker de ingestão.
+"""Worker: roda o ciclo de alertas a cada ``POLLING_INTERVAL_MINUTES``.
 
-A cada ciclo consulta o provedor ativo e registra o que recebeu. Persistência,
-detecção e alertas entram nas próximas etapas do roadmap.
+O ciclo (``app.alerts.cycle``) busca os voos no provedor, grava, roda a detecção e grava
+eventos e alertas. Todo o estado fica no banco: reiniciar o worker não perde nem duplica nada.
 """
 
 import logging
 from datetime import UTC, datetime
 
 from apscheduler.schedulers.blocking import BlockingScheduler
+from sqlalchemy.orm import sessionmaker
 
+from app.alerts.cycle import CycleResult, CycleSettings, run_cycle
 from app.core.config import get_settings
 from app.core.logging import setup_logging
-from app.providers.base import FlightDataProvider, ProviderError
+from app.providers.base import FlightDataProvider
 from app.providers.registry import build_provider
+from app.repositories.db import get_engine
 
 logger = logging.getLogger(__name__)
 
 
-def run_cycle(provider: FlightDataProvider, now: datetime | None = None) -> int:
-    """Executa um ciclo de coleta e devolve quantos snapshots foram recebidos."""
+def run_once(provider: FlightDataProvider, now: datetime | None = None) -> CycleResult | None:
+    """Um ciclo com sessão própria. Erro inesperado é registrado e não derruba o worker."""
+    settings = get_settings()
     now = now or datetime.now(UTC)
+    session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
-        snapshots = provider.fetch_snapshots(now)
-    except ProviderError:
-        logger.exception("Falha ao consultar o provedor %s", provider.code)
-        return 0
-    diverted = sum(1 for s in snapshots if s.provider_reports_diversion)
-    logger.info(
-        "Ciclo de ingestão: provedor=%s snapshots=%d com_sinal_de_diversao=%d",
-        provider.code,
-        len(snapshots),
-        diverted,
-    )
-    return len(snapshots)
+        return run_cycle(
+            session,
+            provider,
+            now,
+            CycleSettings(
+                post_landing_window_minutes=settings.post_landing_window_minutes,
+                stale_event_timeout_minutes=settings.stale_event_timeout_minutes,
+            ),
+        )
+    except Exception:
+        session.rollback()
+        logger.exception("Ciclo falhou")
+        return None
+    finally:
+        session.close()
 
 
 def main() -> None:
@@ -41,7 +49,7 @@ def main() -> None:
     provider = build_provider(settings)
     scheduler = BlockingScheduler(timezone="UTC")
     scheduler.add_job(
-        run_cycle,
+        run_once,
         "interval",
         args=[provider],
         minutes=settings.polling_interval_minutes,
@@ -54,7 +62,7 @@ def main() -> None:
         provider.code,
         settings.polling_interval_minutes,
     )
-    run_cycle(provider)
+    run_once(provider)
     scheduler.start()
 
 

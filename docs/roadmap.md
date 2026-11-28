@@ -17,7 +17,7 @@ integração real com provedor. Cada etapa vira um ou mais pull requests pequeno
    thresholds configuráveis (os valores finais dependem de dados reais).
    *(feito, ver [03-regras-de-deteccao.md](03-regras-de-deteccao.md))*
 5. **Ciclo de alertas idempotente** — chave de ocorrência, promoção de estado sem duplicidade,
-   encerramento 30 min após o horário real do pouso, recuperação após reinício.
+   encerramento 30 min após o horário real do pouso, recuperação após reinício. *(feito, `app/alerts/cycle.py`)*
 6. **API** — `/flights`, `/flights/{id}`, `/flights/{id}/events`, `/alerts`, `/alerts/{id}`, `/history`.
 7. **Dashboard** — alertas ativos, detalhe com trajetória e linha do tempo, histórico.
 8. **Provedor real** — primeiro o adapter do Flightradar24 Explorer (fonte principal), depois o
