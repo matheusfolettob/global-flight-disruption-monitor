@@ -48,8 +48,9 @@ class Worker:
     """Runs the cycle of the method picked in the dashboard, at that method's interval.
 
     The scheduler ticks every minute; a tick runs a cycle only when the active method's
-    interval has passed (simulator: POLLING_INTERVAL_MINUTES; Flightradar24: FR24_INTERVAL_
-    MINUTES), or right away when the method was just switched. Providers are built on first
+    interval has passed, or right away when the method was just switched. Intervals come from
+    the dashboard, else .env (simulator: POLLING_INTERVAL_MINUTES; Flightradar24:
+    FR24_INTERVAL_MINUTES). Providers are built on first
     use and kept, so the FR24 flight index survives switching back and forth.
     """
 
@@ -65,27 +66,26 @@ class Worker:
             self.providers[kind] = build_provider(self.settings, kind=kind)
         return self.providers[kind]
 
-    def interval_minutes(self, method: str) -> int:
-        if method == runtime.SIMULATOR:
-            return self.settings.polling_interval_minutes
-        return self.settings.fr24_interval_minutes
-
-    def due(self, method: str, now: datetime) -> bool:
+    def due(self, method: str, now: datetime, interval: int) -> bool:
         if method != self.last_method or self.last_cycle_at is None:
             return True
-        return now - self.last_cycle_at >= timedelta(minutes=self.interval_minutes(method))
+        # 30 s of slack so a 1-minute tick that fires slightly early still counts.
+        return now - self.last_cycle_at >= timedelta(minutes=interval, seconds=-30)
 
     def tick(self, now: datetime | None = None) -> CycleResult | None:
         now = now or datetime.now(UTC)
         session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
         try:
             method = runtime.active_method(session, self.settings)
-            if not self.due(method, now):
+            interval = runtime.interval_minutes(session, self.settings, method)
+            if not self.due(method, now, interval):
                 return None
             if method != self.last_method:
                 logger.info("Collection method: %s", method)
             self.last_method, self.last_cycle_at = method, now
             provider = self.provider_for(method)
+            if hasattr(provider, "interval"):
+                provider.interval = timedelta(minutes=interval)
             apply_method(provider, method, session)
             return run_cycle(
                 session,

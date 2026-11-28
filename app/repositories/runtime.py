@@ -17,6 +17,12 @@ COLLECTION_METHOD = "collection_method"
 OPENSKY_REMAINING = "opensky_remaining"
 OPENSKY_REMAINING_AT = "opensky_remaining_at"
 
+INTERVAL_PREFIX = "interval_minutes:"
+MIN_INTERVAL = 1
+MAX_INTERVAL = 120
+# Rough number of Vueling flights in the air at once, for the credit estimate.
+TYPICAL_FLIGHTS_IN_AIR = 100
+
 FR24 = "fr24"
 HYBRID = "hybrid"
 SIMULATOR = "simulator"
@@ -79,3 +85,31 @@ def opensky_remaining(session: Session) -> tuple[int | None, datetime | None]:
         int(value) if value is not None else None,
         datetime.fromisoformat(at) if at else None,
     )
+
+
+def interval_group(method: str) -> str:
+    """Both Flightradar24 methods share one interval; the simulator has its own."""
+    return SIMULATOR if method == SIMULATOR else FR24
+
+
+def default_interval(settings: Settings, method: str) -> int:
+    if interval_group(method) == SIMULATOR:
+        return settings.polling_interval_minutes
+    return settings.fr24_interval_minutes
+
+
+def interval_minutes(session: Session, settings: Settings, method: str) -> int:
+    """Cycle interval of ``method``: set in the dashboard, else from .env."""
+    value = get_value(session, INTERVAL_PREFIX + interval_group(method))
+    if value and value.isdigit() and MIN_INTERVAL <= int(value) <= MAX_INTERVAL:
+        return int(value)
+    return default_interval(settings, method)
+
+
+def set_interval(session: Session, method: str, minutes: int) -> None:
+    set_value(session, INTERVAL_PREFIX + interval_group(method), str(minutes))
+
+
+def fr24_credits_per_day(interval: int) -> int:
+    """Estimate for the fr24 method: about 1 credit per flight in the air per cycle."""
+    return TYPICAL_FLIGHTS_IN_AIR * (24 * 60 // interval)

@@ -184,3 +184,12 @@ def test_dashboard_switches_from_simulator_to_fr24_when_the_token_exists(client,
     assert "Every 15 min" in options["fr24"]["description"]
     assert "About 1 FR24 credit per flight" in options["fr24"]["credits_note"]
     client.put("/collection-method", json={"method": "simulator"})
+
+    # The interval is configurable from the dashboard and the estimate follows it.
+    response = client.put("/collection-method", json={"method": "fr24", "interval_minutes": 30})
+    fr24 = {o["id"]: o for o in response.json()["options"]}["fr24"]
+    assert fr24["interval_minutes"] == 30 and fr24["fr24_credits_per_day"] == 4800
+    assert "Every 30 min" in fr24["description"]
+    bad = client.put("/collection-method", json={"method": "fr24", "interval_minutes": 0})
+    assert bad.status_code == 400
+    client.put("/collection-method", json={"method": "simulator", "interval_minutes": 15})
