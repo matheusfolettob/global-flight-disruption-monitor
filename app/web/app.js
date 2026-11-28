@@ -95,9 +95,20 @@ function renderTop() {
   $("kpis").innerHTML = `
     <div class="kpi"><label>Tracked flights</label><b>${s.flights_tracked}</b></div>
     <div class="kpi alert"><label>Active alerts</label><b>${s.active_alerts}</b></div>
-    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>`;
+    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}`;
   $("n-all").textContent = S.live.length;
   $("n-alert").textContent = S.live.filter((f) => f.alert_id).length;
+}
+
+// FR24 credits spent in the last 24 h against the daily cap (only when FR24 is the provider).
+function credits(s) {
+  if (s.fr24_credits_24h == null) return "";
+  const used = s.fr24_credits_24h, cap = s.fr24_credit_cap;
+  const pct = cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
+  const level = pct == null ? "" : pct >= 100 ? "full" : pct >= 80 ? "high" : "";
+  return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the cap" : ""}">
+    <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
+    ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}</div>`;
 }
 
 // ---------------------------------------------------------------- alert center
@@ -255,7 +266,7 @@ function alertPlane(pos, prev, state, label, onClick, pulse) {
 function drawOverlay() {
   if (!M.svg || !M.W) return;
   M.over.selectAll("*").remove();
-  if (S.route.view === "alert") return drawAlertOverlay();
+  if (S.route.view === "alert") { $("nolive").hidden = true; return drawAlertOverlay(); }
 
   // alert airports: origin and planned destination (dot), candidate (its own mark)
   const cands = new Set(S.alerts.filter((a) => a.candidate_airport).map((a) => a.candidate_airport.icao));
@@ -283,6 +294,7 @@ function drawOverlay() {
     g.append("title").text(`${f.airline_code} ${f.flight_number} · ${iata(f.origin)} → ${iata(f.planned_destination)}`);
     g.on("click", (e) => { e.stopPropagation(); focusFlight(f, e); });
   }
+  $("nolive").hidden = S.live.length > 0 || !S.summary;
   // flights with an alert: larger, colored by phase, labelled with the flight number
   for (const f of S.live) {
     if (!f.alert_id) continue;
