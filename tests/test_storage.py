@@ -16,7 +16,7 @@ from app.storage import repo
 from app.storage.tables import Base
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
-ROUTE = Route("VLG24CL", "adsblol", Airport("LEBL"), Airport("LEMD"), airline_icao="VLG",
+ROUTE = Route("VLG24CL", "routebook", Airport("LEBL"), Airport("LEMD"), airline_icao="VLG",
               flight_number="VLG1234", plausible=True)  # fmt: skip
 
 

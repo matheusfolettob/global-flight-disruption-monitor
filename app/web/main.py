@@ -9,6 +9,8 @@ Endpoints
 - GET /api/events/{id}      one alert: evidence, history, airports and track
 - GET /api/flights/{id}/track   recent live positions of one flight
 - GET /api/scope?hours=24       coverage grid: cells in scope and what each source saw
+- GET /api/crosscheck           daily crosscheck against FR24, one row per day
+- GET /api/crosscheck/{day}     that day's diverted/returned flights, false alarms, coverage
 - GET /health               the app and the database answer
 """
 
@@ -29,6 +31,8 @@ from app.storage.tables import (
     AirportRow,
     CellFlightRow,
     CellHourRow,
+    CrosscheckFlightRow,
+    CrosscheckRunRow,
     CycleRow,
     EventRow,
     FlightRow,
@@ -123,7 +127,6 @@ def summary():
         spend = [
             {"source": name, **b, "configured": name in configured}
             for name, b in budget.snapshot().items()
-            if name != "adsblol"  # not used by the cycle (routes come from the routes file)
         ]
         counts = repo.counts(s)
         return {
@@ -334,6 +337,61 @@ def coverage_scope(hours: int = 24):
                 "last_cycle": (last.coverage or {}) if last else {},
                 "updated_at": _iso(max((c.updated_at for c in cells), default=None)),
                 "scope": out}  # fmt: skip
+
+
+@app.get("/api/crosscheck")
+def crosscheck_runs(days: int = 30):
+    """B15: one row per day and airline, newest first."""
+    with session_scope() as s:
+        rows = s.scalars(select(CrosscheckRunRow).order_by(CrosscheckRunRow.day.desc())
+                         .limit(min(max(days, 1), 365))).all()  # fmt: skip
+        return [{"day": r.day.isoformat(), "airline": r.airline, "ran_at": _iso(r.ran_at),
+                 "flights": r.flights, "diverted": r.diverted, "returned": r.returned,
+                 "detected": r.detected, "late": r.late, "missed": r.missed,
+                 "false_alarms": r.false_alarms, "seen_flights": r.seen_flights,
+                 "coverage_pct": r.coverage_pct, "credits": r.credits, "complete": r.complete,
+                 "error": r.error} for r in rows]  # fmt: skip
+
+
+@app.get("/api/crosscheck/{day}")
+def crosscheck_day(day: str):
+    """B15: the flights of one day that matter (diverted, returned, false alarms) and the
+    coverage of every flight."""
+    from datetime import date as _date
+
+    try:
+        d = _date.fromisoformat(day)
+    except ValueError as exc:
+        raise HTTPException(400, "day must be YYYY-MM-DD") from exc
+    with session_scope() as s:
+        names = {a.icao: a.iata or a.icao for a in s.scalars(select(AirportRow))}
+        rows = s.scalars(select(CrosscheckFlightRow).where(CrosscheckFlightRow.day == d)).all()
+        if (
+            not rows
+            and s.scalars(select(CrosscheckRunRow).where(CrosscheckRunRow.day == d)).first() is None
+        ):
+            raise HTTPException(404, "no crosscheck for that day")
+        code = lambda icao: names.get(icao, icao) if icao else None  # noqa: E731
+        key = {"detected": 0, "late": 1, "missed": 2, "false_alarm": 3, "ok": 4}
+        out = []
+        for r in sorted(rows, key=lambda r: (key.get(r.outcome, 9), r.takeoff_at or datetime.min)):
+            out.append({"fr24_id": r.fr24_id, "callsign": r.callsign, "flight": r.flight,
+                        "origin": code(r.origin_icao), "planned": code(r.planned_icao),
+                        "actual": code(r.actual_icao), "takeoff_at": _iso(r.takeoff_at),
+                        "landed_at": _iso(r.landed_at), "category": r.category,
+                        "outcome": r.outcome, "event_id": r.event_id,
+                        "event_state": r.event_state, "event_airport": code(r.event_airport),
+                        "opened_at": _iso(r.opened_at), "confirmed_at": _iso(r.confirmed_at),
+                        "lead_minutes": r.lead_minutes, "airport_right": r.airport_right,
+                        "opensky_points": r.opensky_points, "wingbits_points": r.wingbits_points,
+                        "coverage_pct": r.coverage_pct})  # fmt: skip
+        buckets = {"0": 0, "1-49": 0, "50-89": 0, "90-100": 0}
+        for r in rows:
+            c = r.coverage_pct or 0
+            buckets["0" if c == 0 else "1-49" if c < 50 else "50-89" if c < 90 else "90-100"] += 1
+        return {"day": day, "coverage_buckets": buckets,
+                "flights": [f for f in out if f["outcome"] != "ok"],
+                "ok_flights": sum(f["outcome"] == "ok" for f in out)}  # fmt: skip
 
 
 @app.get("/")

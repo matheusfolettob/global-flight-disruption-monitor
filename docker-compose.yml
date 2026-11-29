@@ -7,6 +7,13 @@ x-app: &app
   environment:
     # Inside docker compose the database is the "db" service, whatever .env says.
     DATABASE_URL: postgresql+psycopg://gfdm:gfdm@db:5432/gfdm
+    # Keys: passed from the shell, where scripts/start.sh puts them from the macOS Keychain.
+    # Never written in a file of this folder. In the cloud they come from the secret store.
+    OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
+    OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
+    WINGBITS_API_KEY: ${WINGBITS_API_KEY:-}
+    FR24_API_TOKEN: ${FR24_API_TOKEN:-}
+    AEROAPI_KEY: ${AEROAPI_KEY:-}
 
 services:
   db:
@@ -40,6 +47,15 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "app.cycle"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Once a day: what FR24 says happened yesterday vs what we detected (B15).
+  crosscheck:
+    <<: *app
+    command: ["python", "-m", "app.crosscheck"]
     restart: unless-stopped
     depends_on:
       migrate:

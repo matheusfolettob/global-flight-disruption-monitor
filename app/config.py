@@ -45,25 +45,28 @@ class Settings(BaseSettings):
     wingbits_monthly_requests: int = 30000
     # Area searched for positions; split into boxes no larger than the plan allows.
     wingbits_bbox: str = "27,-19,62,33"
+
+    # Coverage scope (B13)
     scope_min_routes: int = 10
-    """B13: a cell is in scope with at least this many routes of the airlines crossing it..."""
+    """A cell is in scope with at least this many routes of the airlines crossing it..."""
     scope_min_flights_per_day: float = 3
     """...or with at least this many different monitored flights seen there per day."""
-    """Override region intervals in minutes, e.g. 'Nordeste:10,Norte:0' (B12)."""
 
     # Routes file (Virtual Radar Server standing data), downloaded once a day
     routes_url: str = "https://vrs-standing-data.adsb.lol/routes.csv.gz"
 
-    # adsb.lol
-    adsblol_api_key: SecretStr | None = None
-    adsblol_daily_requests: int = 500
-
     # Flightradar24
     fr24_api_token: SecretStr | None = None
-    fr24_daily_credit_cap: int = 1500
+    fr24_daily_credit_cap: int = 1900  # the Explorer plan gives 60,000 a month
     # One-off caps for given UTC days, "YYYY-MM-DD:credits[,YYYY-MM-DD:credits]".
     # Only that day uses it; every other day goes back to FR24_DAILY_CREDIT_CAP.
     fr24_cap_overrides: str = ""
+
+    # Daily crosscheck against FR24 (B15)
+    crosscheck_hour_utc: int = 3
+    """The previous UTC day is checked once a day after this hour (its flights have landed)."""
+    crosscheck_max_credits: int = 1500
+    """FR24 credits one crosscheck run may spend; it stops and reports when it reaches it."""
 
     # AeroAPI
     aeroapi_key: SecretStr | None = None

@@ -198,3 +198,54 @@ class CellStatusRow(Base):
     next_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_result: Mapped[dict | None] = mapped_column(JSON)
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CrosscheckRunRow(Base):
+    """One daily crosscheck: what FR24 says happened that UTC day vs what we detected (B15)."""
+
+    __tablename__ = "crosscheck_runs"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    airline: Mapped[str] = mapped_column(String(8), primary_key=True)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    flights: Mapped[int] = mapped_column(Integer, default=0)
+    diverted: Mapped[int] = mapped_column(Integer, default=0)
+    returned: Mapped[int] = mapped_column(Integer, default=0)
+    detected: Mapped[int] = mapped_column(Integer, default=0)
+    late: Mapped[int] = mapped_column(Integer, default=0)
+    missed: Mapped[int] = mapped_column(Integer, default=0)
+    false_alarms: Mapped[int] = mapped_column(Integer, default=0)
+    seen_flights: Mapped[int] = mapped_column(Integer, default=0)
+    coverage_pct: Mapped[float | None] = mapped_column(Float)
+    credits: Mapped[int | None] = mapped_column(Integer)
+    complete: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str | None] = mapped_column(String(400))
+
+
+class CrosscheckFlightRow(Base):
+    """One flight of a crosscheck day: FR24's facts next to ours (B15)."""
+
+    __tablename__ = "crosscheck_flights"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    fr24_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    airline: Mapped[str] = mapped_column(String(8))
+    callsign: Mapped[str | None] = mapped_column(String(12))
+    flight: Mapped[str | None] = mapped_column(String(12))
+    origin_icao: Mapped[str | None] = mapped_column(String(4))
+    planned_icao: Mapped[str | None] = mapped_column(String(4))
+    actual_icao: Mapped[str | None] = mapped_column(String(4))
+    takeoff_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    landed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    category: Mapped[str] = mapped_column(String(12))  # normal, diverted, returned
+    outcome: Mapped[str] = mapped_column(String(12))  # detected, late, missed, false_alarm, ok
+    event_id: Mapped[int | None] = mapped_column(Integer)
+    event_state: Mapped[str | None] = mapped_column(String(12))
+    event_airport: Mapped[str | None] = mapped_column(String(4))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lead_minutes: Mapped[float | None] = mapped_column(Float)
+    """Minutes between our first alert and the landing (positive = before landing)."""
+    airport_right: Mapped[bool | None] = mapped_column(Boolean)
+    opensky_points: Mapped[int] = mapped_column(Integer, default=0)
+    wingbits_points: Mapped[int] = mapped_column(Integer, default=0)
+    coverage_pct: Mapped[float | None] = mapped_column(Float)
+    """Share of the airborne time with at least one of our positions in each 4-minute slot."""

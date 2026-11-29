@@ -37,7 +37,7 @@ button { font: inherit; color: inherit; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #3ECF8E; display: inline-block; }
 .dot.bad { background: var(--confirmed); }
 .kpis { display: flex; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; width: fit-content; margin-inline: auto; }
-.kpi { background: var(--panel); padding: 8px 16px; min-width: 120px; }
+.kpi { background: var(--panel); padding: 8px 14px; min-width: 100px; }
 .kpi label { display: block; white-space: nowrap; font: 500 10.5px/1 var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .kpi b { display: block; margin-top: 5px; font: 700 26px/1 var(--display); font-stretch: 85%; font-variant-numeric: tabular-nums; }
 .kpi.alert b { color: var(--confirmed); }
@@ -186,6 +186,21 @@ table.ht tbody tr:hover { background: var(--panel-2); }
 .streak { display: inline-flex; gap: 3px; vertical-align: middle; margin-left: 6px; }
 .streak s { width: 12px; height: 5px; border-radius: 2px; background: var(--line-2); text-decoration: none; }
 .streak s.on { background: var(--possible); }
+
+/* crosscheck tab (B15) */
+.xd { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; cursor: pointer; display: grid; gap: 6px; }
+.xd:hover, .xd.sel { background: var(--panel-2); }
+.xd .row b { font: 600 14px var(--mono); }
+.xnums { display: flex; gap: 10px; flex-wrap: wrap; font: 500 11.5px var(--mono); color: var(--muted); }
+.xnums .g { color: #3ECF8E; } .xnums .r { color: var(--confirmed); } .xnums .y { color: var(--possible); }
+.xkpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+.xkpis div { background: var(--panel); padding: 12px 16px; }
+.xkpis label { display: block; font: 500 10.5px var(--body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.xkpis b { display: block; margin-top: 6px; font: 700 24px/1 var(--display); font-stretch: 85%; }
+.cbar { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: var(--line); font: 600 10.5px/16px var(--mono); }
+.cbar span { text-align: center; color: #0A1120; overflow: hidden; white-space: nowrap; }
+.mini { display: inline-block; width: 60px; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; vertical-align: middle; margin-right: 6px; }
+.mini i { display: block; height: 100%; background: var(--accent); }
 
 /* sources strip */
 .sources { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 12px; color: var(--muted); }

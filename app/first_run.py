@@ -61,7 +61,7 @@ class Report:
 
 
 def _record_all(sources: Sources, log: list) -> None:
-    for client in (sources.opensky, sources.wingbits, sources.adsblol, sources.fr24,
+    for client in (sources.opensky, sources.wingbits, sources.fr24,
                    sources.aeroapi):  # fmt: skip
         if client is None:
             continue

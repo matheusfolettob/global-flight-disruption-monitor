@@ -6,7 +6,8 @@ Auth: ``Authorization: Bearer <token>`` and ``Accept-Version: v1``.
 Calls
 - ``GET /api/flight-summary/light``: origin, planned destination (``dest_icao``), actual
   destination (``dest_icao_actual``, "if diverted"), takeoff, landing, ``flight_ended``.
-  Filters used: ``flight_ids``, ``callsigns`` or ``flights`` (up to 15 values each).
+  Filters used: ``flight_ids``, ``callsigns`` or ``flights`` (up to 15 values each), and
+  ``operating_as`` (an airline's ICAO code) for the daily crosscheck.
   ``flight_datetime_from``/``to`` are required unless ``flight_ids`` is given; the window is
   matched against ``first_seen``.
 - ``GET /api/usage?period=24h|7d|30d|1y``: credits spent per endpoint. No credit cost.
@@ -31,6 +32,8 @@ MAX_VALUES_PER_QUERY = 15
 REQUESTS_PER_MINUTE = 10
 DEFAULT_WINDOW = timedelta(hours=12)
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
+PAGE = 20  # results per response on Explorer
+MIN_WINDOW = timedelta(minutes=5)
 
 
 def summary_cost(rows: list[dict]) -> int:
@@ -123,6 +126,37 @@ class FR24Client:
     ) -> list[FlightSummary]:
         """Flight numbers, e.g. VY1234."""
         return self._by_list("flights", flights, since, until)
+
+    def summaries_by_operator(
+        self,
+        airline: str,
+        since: datetime,
+        until: datetime,
+        window: timedelta = timedelta(minutes=15),
+    ) -> list[FlightSummary]:
+        """Every flight operated by ``airline`` first seen between ``since`` and ``until``.
+
+        A response holds at most 20 flights, so the period is asked in 15-minute windows (a
+        busy Vueling quarter-hour has fewer than 20 departures); a full window is asked again
+        in two halves, never below 5 minutes. Flights are matched on ``first_seen``, so a
+        flight belongs to one window only. An empty window still costs 1 credit.
+        """
+        found: dict[str, FlightSummary] = {}
+        todo = []
+        t = since
+        while t < until:
+            todo.append((t, min(t + window, until)))
+            t += window
+        while todo:
+            a, b = todo.pop(0)
+            params = {"operating_as": airline.upper(), **self._window(a, b)}
+            rows = self._summaries(params, worst_case=2 * PAGE)
+            for r in rows:
+                found[r.fr24_id] = r
+            if len(rows) >= PAGE and b - a > MIN_WINDOW:  # maybe cut off: ask both halves
+                mid = a + (b - a) / 2
+                todo[:0] = [(a, mid), (mid, b)]
+        return list(found.values())
 
     def latest_by_callsign(self, callsign: str) -> FlightSummary | None:
         """The most recent flight with this callsign in the last 12 hours."""

@@ -56,7 +56,6 @@ def budget(now) -> Budget:
     b = Budget(clock=lambda: now)
     b.add("opensky", "credits", 4000, "day", reserve=200)
     b.add("wingbits", "requests", 30000, "month")
-    b.add("adsblol", "requests", 500, "day")
     b.add("fr24", "credits", 1500, "day")
     b.add("aeroapi", "usd", 4.5, "month")
     return b

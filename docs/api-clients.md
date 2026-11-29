@@ -40,17 +40,6 @@ renewed once on a 401. Units converted from metres and m/s.
 
 To confirm on the first live call: batch counting, and whether `{id}` is the hex.
 
-## adsb.lol — `app/sources/adsblol.py`
-
-| Method | Request | Returns | Cost |
-| --- | --- | --- | --- |
-| `routes([(callsign, lat, lon)])` | `POST /api/0/routeset` {"planes": [...]}, 100 per call | `{callsign: Route}` (origin, destination, stops, flight number, plausible) | free |
-| `by_callsign(callsign)` | `GET /v2/callsign/{callsign}` | `list[AircraftState]` | 1 of 500/day |
-| `around(lat, lon, radius_nm)` | `GET /v2/point/{lat}/{lon}/{radius}` | `list[AircraftState]` | 1 of 500/day |
-
-The routeset response is not in the OpenAPI document; the fields read are the ones the
-adsb.lol map uses. To confirm on the first live call.
-
 ## Flightradar24 — `app/sources/fr24.py`
 
 | Method | Request | Returns | Cost |
@@ -77,7 +66,7 @@ adsb.lol map uses. To confirm on the first live call.
 | Flow | Input | Calls | Output |
 | --- | --- | --- | --- |
 | `positions.collect(airlines, fetchers)` | airline ICAO codes | primary source, backup if it fails | `PositionsResult` (source used, states, errors) |
-| `routes.identify(states, adsblol, fr24, known)` | latest state per callsign | adsb.lol routeset; FR24 for missing or implausible | `RoutesResult` (routes, missing, errors) |
+| `routes.identify(states, book, fr24, known)` | latest state per callsign | routes file; FR24 for missing or implausible | `RoutesResult` (routes, missing, errors) |
 | `confirmation.confirm(suspect, fr24, aeroapi, wingbits)` | callsign, planned destination, hex, flight number | FR24 summary, AeroAPI flight, Wingbits autopilot + path | `ConfirmationResult` (signals, provider_confirms, confirmed_airport) |
 
 A failing or exhausted source is recorded in `errors` and the flow carries on.
@@ -101,5 +90,11 @@ docker compose build    # image for local and cloud
 | `RouteBook.routes([(callsign, lat, lon)])` | local | `{callsign: Route}` (same shape the flow uses) | free |
 
 Stored in the `routes` table by `python -m app.storage.routes` (docker-compose runs it on
-start). The adsb.lol `routeset` method stays in the client but is not used: on 2026-11-29 it
-answered 201 with an empty body, also to a plain `curl`.
+start). answered 201 with an empty body, also to a plain `curl`.
+
+## Flightradar24 — operator query for the crosscheck
+
+`FR24Client.summaries_by_operator(airline, since, until)` asks `GET /api/flight-summary/light`
+with `operating_as=<ICAO>` in 15-minute windows (`flight_datetime_from`/`to`, matched on
+`first_seen`). A window that comes back full (20 rows) is asked again in two halves, down to 5
+minutes. 2 credits per ended flight, 1 per empty window.
