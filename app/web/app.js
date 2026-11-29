@@ -142,7 +142,7 @@ function credits(s) {
   return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the daily cap" : ""}">
     <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
     ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}
-    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}</div>`;
+    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}${spend(s)}</div>`;
 }
 
 // OpenSky credits left today (resets 00:00 UTC). Positions pause below the reserve.
@@ -156,6 +156,14 @@ function openskyKpi(s) {
     <label>OpenSky left today</label><b>${left == null ? "—" : nf.format(left)}<em>/ ${nf.format(total)}</em></b>
     ${pct == null ? `<small class="month">no call yet</small>` : `<i class="bar"><i style="width:${pct}%"></i></i>`}
     ${left != null && left <= reserve ? `<small class="month full">paused until 00:00Z</small>` : ""}</div>`;
+}
+
+// Spend per cycle and per hour, as the API counts it (all calls, follow-up cycles included).
+function spend(s) {
+  const bits = [];
+  if (s.last_cycle_credits != null) bits.push(`last cycle ${nf.format(s.last_cycle_credits)}`);
+  if (s.credits_last_hour != null) bits.push(`last hour ${nf.format(s.credits_last_hour)}`);
+  return bits.length ? `<small class="month">${bits.join(" · ")}</small>` : "";
 }
 
 // ---------------------------------------------------------------- collection method
