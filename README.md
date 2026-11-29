@@ -11,8 +11,8 @@ Monitors airline flights and flags when an aircraft stops heading to its planned
 Restarting from a lean baseline (2026-11-29). The previous design is in the `main` history.
 
 Done: clients for the five sources and the three flows that connect them (positions, routes,
-confirmation), tested with recorded responses. Detection rules (`app/detection/`) and database (`app/storage/`) done. Not yet:
-scheduler, dashboard, simulator.
+confirmation), tested with recorded responses. Running end to end: cycle every 2 minutes, detection, database and dashboard.
+Not yet: simulator.
 
 ## How it works
 
@@ -36,6 +36,7 @@ Full flow, steps, data and cost: [docs/architecture.md](docs/architecture.md).
 - [API clients: calls, requests and responses](docs/api-clients.md)
 - [Detection rules](docs/detection.md)
 - [Database](docs/database.md)
+- [Running the monitor](docs/running.md)
 - [Decisions](docs/decisions.md)
 
 ## Configuration
@@ -44,6 +45,13 @@ Copy `.env.example` to `.env` and fill in the keys. `.env` never goes to Git.
 `RUN_MODE=simulator` runs the test scenarios without any key.
 
 ## Running
+
+**One command:** `scripts/start.sh` (Docker Desktop open, `.env` filled, `RUN_MODE=live`)
+brings up the database, the cycle and the dashboard, and opens http://localhost:8000.
+`scripts/logs.sh` follows the cycle, `scripts/stop.sh` stops everything (data is kept).
+Details: [docs/running.md](docs/running.md).
+
+For development:
 
 ```bash
 pip install -e ".[dev]"

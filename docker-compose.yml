@@ -1,5 +1,13 @@
-# Local stack. In the cloud the same image runs with variables from the secret store and a
-# managed Postgres instead of the db service.
+# Local stack: scripts/start.sh brings it up and opens the dashboard.
+# In the cloud the same image runs with variables from the secret store and a managed
+# Postgres instead of the db service.
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    # Inside docker compose the database is the "db" service, whatever .env says.
+    DATABASE_URL: postgresql+psycopg://gfdm:gfdm@db:5432/gfdm
+
 services:
   db:
     image: postgres:16-alpine
@@ -8,26 +16,39 @@ services:
       POSTGRES_PASSWORD: gfdm
       POSTGRES_DB: gfdm
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"  # for a SQL client on the Mac; 5433 avoids a local Postgres
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gfdm"]
       interval: 5s
       retries: 10
+    restart: unless-stopped
 
   # Runs once on every start: migrations, airports and the routes of the monitored airlines.
   migrate:
-    build: .
-    env_file: .env
+    <<: *app
     command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports && python -m app.storage.routes"]
     depends_on:
       db:
         condition: service_healthy
 
-  app:
-    build: .
-    env_file: .env
+  # The cycle: every 2 minutes, positions -> routes -> detection -> confirmation.
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.cycle"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # The dashboard at http://localhost:8000
+  web:
+    <<: *app
+    command: ["uvicorn", "app.web.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -1,0 +1,264 @@
+"""The cycle: every 2 minutes, one pass through the flow, then wait for the next.
+
+    python -m app.cycle            # runs until stopped (docker-compose service "worker")
+    python -m app.cycle --once     # one pass, then exit
+
+One pass:
+1. Positions of the monitored airlines (OpenSky, Wingbits if it fails).
+2. Routes for callsigns seen for the first time today (route book, FR24 if missing).
+3. Store flights and new positions.
+4. Detection for every flight with a route, and for open events of flights out of sight.
+5. Confirmation for suspects, at most every CONFIRM_EVERY_MINUTES per flight.
+6. Store events that changed, the budget, and a line in the cycles table.
+
+A failing source never stops the pass; an error is logged and stored with the cycle.
+"""
+
+import argparse
+import logging
+import signal
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.detection.engine import ProviderNews, evaluate, expire
+from app.detection.models import State
+from app.flows import confirmation, positions, routes
+from app.sources.factory import Sources, build_sources
+from app.sources.models import AircraftState
+from app.sources.routebook import RouteBook
+from app.storage import repo
+from app.storage.db import session_scope
+from app.storage.tables import CycleRow, FlightRow
+
+logger = logging.getLogger("cycle")
+
+TRACK_MINUTES = 30
+CONFIRM_EVERY_MINUTES = 10
+ROUTES_MAX_AGE = timedelta(hours=24)
+
+
+@dataclass
+class CycleState:
+    """What the worker keeps in memory between passes (all of it can be rebuilt)."""
+
+    book: RouteBook | None = None
+    book_loaded_at: datetime | None = None
+    airports: dict = field(default_factory=dict)
+    last_confirm: dict[int, datetime] = field(default_factory=dict)
+    tracked: set[int] = field(default_factory=set)
+    """Flights whose track Wingbits already sent (asked once per flight)."""
+    last_prune: datetime | None = None
+    last_usage_sync: datetime | None = None
+
+
+def _sync_usage(sources: Sources, st: CycleState, now: datetime, errors: dict) -> None:
+    """Free calls, once an hour: trust what FR24 and Wingbits say we spent."""
+    if st.last_usage_sync and now - st.last_usage_sync < timedelta(hours=1):
+        return
+    st.last_usage_sync = now
+    for name in ("fr24", "wingbits"):
+        client = getattr(sources, name)
+        if client is None:
+            continue
+        try:
+            client.usage()
+        except Exception as exc:
+            errors[f"usage:{name}"] = str(exc)
+
+
+def _reload_reference(session: Session, settings: Settings, st: CycleState, now: datetime):
+    """Airports once; routes from the table, downloading the file again after 24 h."""
+    if not st.airports:
+        st.airports = repo.airports(session)
+    loaded = repo.routes_loaded_at(session)
+    if loaded is None or now - loaded > ROUTES_MAX_AGE:
+        try:
+            from app.sources.routebook import download
+            from app.storage import routes as routes_loader
+
+            count = routes_loader.load(
+                session, download(settings.routes_url), settings.airlines, now
+            )
+            logger.info("routes file reloaded: %s routes", count)
+            loaded = now
+        except Exception as exc:  # keep yesterday's routes rather than none
+            logger.warning("routes file reload failed: %s", exc)
+    if st.book is None or st.book_loaded_at != loaded:
+        st.book = repo.route_book(session)
+        st.book.airports = st.airports
+        st.book_loaded_at = loaded
+
+
+def _confirm(sources: Sources, flight_id: int, event, st: CycleState, now: datetime):
+    last = st.last_confirm.get(flight_id)
+    if last and now - last < timedelta(minutes=CONFIRM_EVERY_MINUTES):
+        return None
+    st.last_confirm[flight_id] = now
+    suspect = confirmation.Suspect(
+        callsign=event.callsign,
+        planned_destination_icao=event.planned_destination_icao,
+        icao24=event.icao24,
+        flight_number=event.flight_number,
+    )
+    with_track = flight_id not in st.tracked
+    result = confirmation.confirm(suspect, sources.fr24, sources.aeroapi, sources.wingbits,
+                                  with_track=with_track)  # fmt: skip
+    if with_track and result.track:
+        st.tracked.add(flight_id)
+    return result
+
+
+def _from_track(point, flight: FlightRow) -> AircraftState:
+    return AircraftState(
+        source=f"{point.source}-path",
+        icao24=flight.icao24 or "",
+        callsign=flight.callsign,
+        latitude=point.latitude,
+        longitude=point.longitude,
+        observed_at=point.observed_at,
+        on_ground=False,
+        altitude_ft=point.altitude_ft,
+        ground_speed_kt=point.ground_speed_kt,
+        heading_deg=point.heading_deg,
+    )
+
+
+def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime | None = None):
+    now = now or datetime.now(UTC)
+    started = time.monotonic()
+    errors: dict[str, str] = {}
+    stats = {"new_routes": 0, "positions_added": 0, "confirmations": 0, "events_changed": 0}
+
+    with session_scope() as session:
+        repo.load_budget(session, sources.budget)  # spent so far survives a restart
+        _reload_reference(session, settings, st, now)
+    _sync_usage(sources, st, now, errors)
+
+    collected = positions.collect(settings.airlines, positions.default_fetchers(sources, settings))
+    errors.update(collected.errors)
+    latest: dict[str, AircraftState] = collected.by_callsign
+
+    with session_scope() as session:
+        known = repo.known_routes(session, list(latest), now)
+        found = routes.identify(latest, st.book, sources.fr24, known)
+        errors.update({f"routes:{k}": v for k, v in found.errors.items()})
+        stats["new_routes"] = len(found.routes)
+        all_routes = {**known, **found.routes}
+
+        seen_flights: dict[int, tuple] = {}
+        for callsign, state in latest.items():
+            flight = repo.upsert_flight(session, state, all_routes.get(callsign))
+            stats["positions_added"] += repo.add_positions(session, flight.id, [state])
+            route = repo.route_of(flight)
+            if route is not None:
+                seen_flights[flight.id] = (flight, route)
+
+        # Open events of flights no longer in the feed still need closing or a landing.
+        for flight_id, _ in repo.open_events(session):
+            if flight_id not in seen_flights:
+                flight = session.get(FlightRow, flight_id)
+                route = repo.route_of(flight) if flight else None
+                if route is not None:
+                    seen_flights[flight_id] = (flight, route)
+
+        for flight_id, (flight, route) in seen_flights.items():
+            track = repo.recent_track(session, flight, now - timedelta(minutes=TRACK_MINUTES))
+            current = repo.event_for(session, flight_id)
+            decision = evaluate(route, track, st.airports, current, now)
+            event, reasons = decision.event, list(decision.reasons)
+            if decision.ask_providers and event is not None:
+                result = _confirm(sources, flight_id, event, st, now)
+                if result is not None:
+                    stats["confirmations"] += 1
+                    if result.track:  # Wingbits path: kept for the alert's map
+                        stats["positions_added"] += repo.add_positions(
+                            session, flight_id, [_from_track(p, flight) for p in result.track]
+                        )
+                    for name, msg in result.errors.items():
+                        errors[f"confirm:{name}"] = msg
+                    news = ProviderNews.from_confirmation(result)
+                    again = evaluate(route, track, st.airports, event, now, news)
+                    event = again.event
+                    reasons += list(again.reasons)
+            if event is not None and event.state != State.CLOSED:
+                expired = expire(event, now)
+                if expired is not event:
+                    event = expired
+                    reasons.append("no data for 3 hours: closed")
+            if event is not None and event != current:
+                repo.save_event(session, flight_id, event, tuple(reasons), now)
+                stats["events_changed"] += 1
+                logger.info("%s %s %s: %s", event.callsign, event.state, event.airport_icao,
+                            "; ".join(reasons))  # fmt: skip
+
+        if st.last_prune is None or now - st.last_prune > timedelta(hours=24):
+            removed = repo.prune_positions(session, now)
+            st.last_prune = now
+            if removed:
+                logger.info("pruned %s old positions", removed)
+
+        repo.save_budget(session, sources.budget, now)
+        session.add(
+            CycleRow(
+                started_at=now,
+                finished_at=now + timedelta(seconds=time.monotonic() - started),
+                position_source=collected.source,
+                aircraft=len(latest),
+                errors=errors,
+                **stats,
+            )
+        )
+    logger.info(
+        "cycle: %s aircraft from %s, %s new routes, %s positions, %s confirmations, "
+        "%s events changed%s",
+        len(latest), collected.source, stats["new_routes"], stats["positions_added"],
+        stats["confirmations"], stats["events_changed"],
+        f", errors: {list(errors)}" if errors else "",
+    )  # fmt: skip
+    return stats, errors
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Collection cycle")
+    parser.add_argument("--once", action="store_true", help="one pass, then exit")
+    args = parser.parse_args(argv)
+    settings = get_settings()
+    logging.basicConfig(
+        level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    if settings.run_mode != "live":
+        raise SystemExit("RUN_MODE is not 'live' in .env: the cycle only runs with real sources.")
+    sources = build_sources(settings)
+    logger.info("sources: %s · airlines: %s", ", ".join(sources.configured()),
+                ", ".join(settings.airlines))  # fmt: skip
+    st = CycleState()
+    interval = settings.opensky_interval_seconds
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+        logger.info("stopping after this pass")
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while True:
+        began = time.monotonic()
+        try:
+            run_once(settings, sources, st)
+        except Exception:
+            logger.exception("cycle failed; next pass in %s s", interval)
+        if args.once or stopping:
+            return
+        while not stopping and time.monotonic() - began < interval:
+            time.sleep(1)
+        if stopping:
+            return
+
+
+if __name__ == "__main__":
+    main()
