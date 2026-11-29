@@ -86,6 +86,26 @@ function setTheme(light) {
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme !== "light");
 setTheme(document.documentElement.dataset.theme === "light");
 
+// ---------------------------------------------------------------- system menu
+// Links to the raw API pages, plus a dot for GET /health.
+$("sysbtn").onclick = (e) => {
+  e.stopPropagation();
+  const open = $("sysmenu").hidden;
+  $("sysmenu").hidden = !open;
+  $("sysbtn").setAttribute("aria-expanded", open);
+  if (open) checkHealth();
+};
+document.addEventListener("pointerdown", (e) => { // pointerdown: the map zoom swallows clicks
+  if (!$("sysmenu").hidden && !e.target.closest(".sys")) { $("sysmenu").hidden = true; $("sysbtn").setAttribute("aria-expanded", false); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sysmenu").hidden) { $("sysmenu").hidden = true; $("sysbtn").setAttribute("aria-expanded", false); $("sysbtn").focus(); } });
+async function checkHealth() {
+  let ok = false, v = "";
+  try { const h = await api("/health"); ok = h.status === "ok"; v = h.version || ""; } catch (e) { /* down */ }
+  $("health").className = "dot " + (ok ? "up" : "down");
+  $("syshead").innerHTML = ok ? `<b class="up">API is up</b>${v ? ` · version ${esc(v)}` : ""} · checked ${hm(new Date().toISOString())}` : `<b class="down">API not answering</b> · checked ${hm(new Date().toISOString())}`;
+}
+
 // ---------------------------------------------------------------- header
 function renderTop() {
   $("clock").textContent = hm(new Date().toISOString());
@@ -103,7 +123,10 @@ function renderTop() {
 
 // FR24 credits spent in the last 24 h against the daily cap (only when FR24 is the provider).
 function credits(s) {
-  if (s.fr24_credits_24h == null) return "";
+  // Older APIs only send the numbers with FR24 active; newer ones send a note when there is no number.
+  if (s.fr24_credits_24h == null && !s.fr24_credits_note) return "";
+  if (s.fr24_credits_24h == null)
+    return `<div class="kpi credits" title="${esc(s.fr24_credits_note)}"><label>FR24 credits 24h</label><b>—${s.fr24_credit_cap ? `<em>/ ${nf.format(s.fr24_credit_cap)}</em>` : ""}</b><small class="month why">${esc(s.fr24_credits_note)}</small></div>`;
   const used = s.fr24_credits_24h, cap = s.fr24_credit_cap;
   const pct = cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
   const level = pct == null ? "" : pct >= 100 ? "full" : pct >= 80 ? "high" : "";
@@ -140,7 +163,7 @@ function methodKpi() {
   if (!m) return "";
   const opt = m.options.find((o) => o.id === m.active);
   return `<button class="kpi method" id="mbtn" title="Change how the monitor collects data">
-    <label>Collection method</label><b>${esc(opt ? opt.label : methodName(m.active))}</b><small>Change ▾</small></button>`;
+    <label>Collection method</label><b>${esc(opt ? opt.label : methodName(m.active))}</b><small>${opt && opt.interval_minutes != null ? `every ${opt.interval_minutes} min · ` : ""}Change ▾</small></button>`;
 }
 async function loadMethods() {
   try { S.methods = await api("/collection-method"); } catch (e) { S.methods = null; }
@@ -157,45 +180,98 @@ function fillMethodFilter() {
 }
 
 let picked = null;
+const ivs = {}; // option id -> interval typed in the dialog
+const FR24_SHARED = ["fr24", "hybrid"]; // both FR24 methods share one interval
+const optOf = (id) => S.methods.options.find((o) => o.id === id);
+const hasIv = (o) => o && o.interval_minutes != null;
+// Live estimate while typing: fr24 ≈ 100 credits per cycle; hybrid barely depends on it.
+function estimate(o, iv) {
+  if (!o || o.fr24_credits_per_day == null) return null;
+  if (o.id === "fr24" && iv) return Math.round(100 * (1440 / iv));
+  return o.fr24_credits_per_day;
+}
 function openMethods() {
   const m = S.methods;
   if (!m) return;
   picked = m.active;
+  for (const o of m.options) if (hasIv(o)) ivs[o.id] = o.interval_minutes;
   $("merr").hidden = true;
   $("mopts").innerHTML = m.options.map((o) => `
     <label class="mopt ${o.available ? "" : "off"}">
       <input type="radio" name="method" value="${esc(o.id)}" ${o.id === m.active ? "checked" : ""} ${o.available ? "" : "disabled"}>
       <span><b>${esc(o.label)}${o.id === m.active ? ` <em>active</em>` : ""}</b>
       <span>${esc(o.description || "")}</span>
-      ${o.credits_note ? `<span class="cost">${esc(o.credits_note)}</span>` : ""}
+      ${hasIv(o) ? `<span class="every">Every <input type="number" class="iv" data-id="${esc(o.id)}" value="${o.interval_minutes}" min="${o.min_interval_minutes ?? 1}" max="${o.max_interval_minutes ?? 120}" step="1" ${o.available ? "" : "disabled"} aria-label="Minutes between cycles for ${esc(o.label)}"> min</span>` : ""}
+      <span class="cost" data-cost="${esc(o.id)}">${esc(o.credits_note || "")}</span>
       ${o.available ? "" : `<span class="why">${esc(o.unavailable_reason || "Not available right now.")}</span>`}</span>
     </label>`).join("");
   pickMethod();
   $("mdlg").showModal();
 }
+function ivProblem(o) {
+  if (!hasIv(o)) return null;
+  const v = ivs[o.id], lo = o.min_interval_minutes ?? 1, hi = o.max_interval_minutes ?? 120;
+  return Number.isInteger(v) && v >= lo && v <= hi ? null : `Pick a whole number of minutes from ${lo} to ${hi}.`;
+}
 function pickMethod() {
-  const m = S.methods, opt = m.options.find((o) => o.id === picked);
-  const change = picked !== m.active;
-  $("mok").disabled = !change;
-  $("mok").textContent = change && opt ? `Switch to ${opt.label}` : "Switch";
-  $("mwarn").hidden = !change;
-  if (change && opt) $("mwarn").innerHTML = `<b>Confirm the switch</b> The new method starts on the next collection cycle. Alerts already open keep their current tag.${opt.credits_note ? `<br><span class="cost">Credit cost: ${esc(opt.credits_note)}</span>` : ""}`;
+  const m = S.methods, opt = optOf(picked);
+  // Recompute every option's cost line from what is typed.
+  for (const o of m.options) {
+    const el = document.querySelector(`[data-cost="${CSS.escape(o.id)}"]`);
+    if (!el || !hasIv(o) || ivs[o.id] === o.interval_minutes || ivProblem(o)) { if (el) el.textContent = o.credits_note || ""; continue; }
+    const est = estimate(o, ivs[o.id]);
+    el.textContent = est == null ? (o.credits_note || "") : `≈ ${nf.format(est)} FR24 credits/day`;
+  }
+  const ivChanged = hasIv(opt) && ivs[picked] !== opt.interval_minutes;
+  const change = picked !== m.active || ivChanged;
+  const bad = ivProblem(opt);
+  $("mok").disabled = !change || !!bad;
+  $("mok").textContent = !opt || !change ? "Save" : picked !== m.active ? `Switch to ${opt.label}` : `Save every ${ivs[picked]} min`;
+  $("mwarn").hidden = !change && !bad;
+  if (bad) { $("mwarn").innerHTML = `<b>Check the interval</b> ${esc(bad)}`; return; }
+  if (!change || !opt) return;
+  const est = hasIv(opt) ? estimate(opt, ivs[picked]) : opt.fr24_credits_per_day ?? null;
+  const cap = opt.fr24_daily_credit_cap;
+  const cost = est != null ? `≈ ${nf.format(est)} FR24 credits/day${cap ? ` (daily cap ${nf.format(cap)})` : ""}` : opt.credits_note || "";
+  const over = est != null && cap && est > cap;
+  $("mwarn").innerHTML = `<b>Confirm the ${picked !== m.active ? "switch" : "new interval"}</b> It takes effect on the next collection cycle.${picked !== m.active ? " Alerts already open keep their current tag." : ""}${cost ? `<br><span class="cost">Credit cost: ${esc(cost)}</span>` : ""}${over ? `<br><span class="over">Above the daily cap: collection pauses before the day ends.</span>` : ""}`;
 }
 $("mopts").addEventListener("change", (e) => { if (e.target.name === "method") { picked = e.target.value; pickMethod(); } });
+$("mopts").addEventListener("input", (e) => {
+  const inp = e.target.closest(".iv");
+  if (!inp) return;
+  selectOpt(inp.dataset.id);
+  const v = inp.value === "" ? NaN : Number(inp.value);
+  const ids = FR24_SHARED.includes(inp.dataset.id) ? FR24_SHARED : [inp.dataset.id];
+  for (const id of ids) {
+    ivs[id] = v;
+    const other = document.querySelector(`.iv[data-id="${CSS.escape(id)}"]`);
+    if (other && other !== inp) other.value = inp.value;
+  }
+  pickMethod();
+});
+// Typing in an option's interval picks that option.
+function selectOpt(id) {
+  const r = document.querySelector(`input[name="method"][value="${CSS.escape(id)}"]`);
+  if (r && !r.disabled && !r.checked) { r.checked = true; picked = id; }
+}
+$("mopts").addEventListener("focusin", (e) => { const inp = e.target.closest(".iv"); if (inp) { selectOpt(inp.dataset.id); pickMethod(); } });
 $("kpis").addEventListener("click", (e) => { if (e.target.closest("#mbtn")) openMethods(); });
 $("mform").addEventListener("submit", async (e) => {
   if (e.submitter && e.submitter.value !== "ok") return; // Cancel closes the dialog
   e.preventDefault();
   $("mok").disabled = true;
+  const body = { method: picked };
+  if (hasIv(optOf(picked))) body.interval_minutes = ivs[picked];
   try {
-    const r = await fetch("/collection-method", { method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ method: picked }) });
+    const r = await fetch("/collection-method", { method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `The API answered ${r.status}.`);
     S.methods = j;
     $("mdlg").close();
     renderTop();
   } catch (err) {
-    $("merr").textContent = `Could not switch: ${err.message}`;
+    $("merr").textContent = `Could not save: ${err.message}`;
     $("merr").hidden = false;
     $("mok").disabled = false;
   }
@@ -592,7 +668,9 @@ fetch("europe.json")
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
 loadMethods();
+checkHealth();
 setInterval(() => {
+  checkHealth();
   loadLive();
   loadMethods();
   if (S.route.view === "alert") loadDetail(S.route.id);

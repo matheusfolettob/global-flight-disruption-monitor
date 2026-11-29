@@ -211,18 +211,42 @@ def test_daily_credit_cap_pauses_collection():
         USED[0] = 0
 
 
-def test_credit_meter_only_with_fr24(monkeypatch):
+def test_credit_meter_whenever_there_is_a_token(monkeypatch):
     from app.api import credits
     from app.core.config import Settings
 
-    assert credits.fr24_credits_24h(Settings(_env_file=None)) is None
+    no_token = Settings(_env_file=None, fr24_api_token="")
+    assert credits.fr24_credits_24h(no_token) is None
+    assert credits.fr24_credits_note(no_token) == "No FR24_API_TOKEN in .env"
     monkeypatch.setattr(credits, "_cache", {})  # fresh cache for this test
+    monkeypatch.setattr(credits, "_errors", {})
     import app.providers.fr24.client as client_mod
 
     monkeypatch.setattr(client_mod.FR24Client, "credits_used", lambda self, period: 1234)
-    settings = Settings(_env_file=None, provider="flightradar24", fr24_api_token="x")
-    assert credits.fr24_credits_24h(settings) == 1234
-    assert credits.fr24_credits_month(settings) == 1234
+    # Any provider: the meter follows the token, not the collection method.
+    for provider in ("flightradar24", "simulator"):
+        monkeypatch.setattr(credits, "_cache", {})
+        settings = Settings(_env_file=None, provider=provider, fr24_api_token="x")
+        assert credits.fr24_credits_24h(settings) == 1234
+        assert credits.fr24_credits_month(settings) == 1234
+        assert credits.fr24_credits_note(settings) is None
+
+
+def test_credit_meter_says_why_when_usage_fails(monkeypatch):
+    from app.api import credits
+    from app.core.config import Settings
+    import app.providers.fr24.client as client_mod
+
+    monkeypatch.setattr(credits, "_cache", {})
+    monkeypatch.setattr(credits, "_errors", {})
+
+    def fail(self, period):
+        raise ProviderError("token refused (401)")
+
+    monkeypatch.setattr(client_mod.FR24Client, "credits_used", fail)
+    settings = Settings(_env_file=None, fr24_api_token="x")
+    assert credits.fr24_credits_24h(settings) is None
+    assert "token refused" in credits.fr24_credits_note(settings)
 
 
 def test_suspects_mode_only_rereads_flights_with_open_events():

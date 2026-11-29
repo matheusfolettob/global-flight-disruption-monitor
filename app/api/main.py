@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from app import __version__
-from app.api.credits import fr24_credits_24h, fr24_credits_month
+from app.api.credits import fr24_credits_24h, fr24_credits_month, fr24_credits_note
 from app.api.schemas import (
     AlertDetail,
     AlertItem,
@@ -49,11 +49,12 @@ def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
     result = queries.summary(session)
-    if runtime.fr24_configured(settings):
-        result.fr24_credits_24h = fr24_credits_24h(settings)
-        result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
-        result.fr24_credits_month = fr24_credits_month(settings)
-        result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
+    # FR24 meter in every method: the number when there is one, else the reason.
+    result.fr24_credits_24h = fr24_credits_24h(settings)
+    result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
+    result.fr24_credits_month = fr24_credits_month(settings)
+    result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
+    result.fr24_credits_note = fr24_credits_note(settings)
     result.collection_method = runtime.active_method(session, settings)
     if runtime.opensky_configured(settings):
         remaining, at = runtime.opensky_remaining(session)
