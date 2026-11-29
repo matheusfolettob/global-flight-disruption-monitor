@@ -50,5 +50,6 @@ pip install -e ".[dev]"
 scripts/check.sh        # lint + tests; no test calls a real API (also runs on GitHub
                         # on every pull request: .github/workflows/check.yml)
 python -m app.check     # which sources the .env configures; no network call
+python -m app.first_run # first real pass through the 5 sources; asks before calling
 docker compose build    # same image locally and in the cloud
 ```

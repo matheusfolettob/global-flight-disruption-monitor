@@ -16,3 +16,4 @@ htmlcov/
 
 # macOS
 .DS_Store
+runs/
