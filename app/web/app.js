@@ -122,7 +122,8 @@ function renderTop() {
   $("kpis").innerHTML = `
     <div class="kpi"><label>Tracked flights</label><b>${s.flights_tracked}</b></div>
     <div class="kpi alert"><label>Active alerts</label><b>${s.active_alerts}</b></div>
-    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
+    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b><small class="month next" id="nextc"></small></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
+  tick();
   $("n-all").textContent = S.live.length;
   $("n-alert").textContent = S.live.filter((f) => f.alert_id).length;
 }
@@ -142,7 +143,7 @@ function credits(s) {
   return `<div class="kpi credits ${level}" title="FR24 credits spent in the last 24 h${cap ? "; collection pauses at the daily cap" : ""}">
     <label>FR24 credits 24h</label><b>${nf.format(used)}${cap ? `<em>/ ${nf.format(cap)}</em>` : ""}</b>
     ${pct == null ? "" : `<i class="bar"><i style="width:${pct}%"></i></i>`}
-    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}</div>`;
+    ${mpct == null ? "" : `<small class="month ${mpct >= 100 ? "full" : mpct >= 80 ? "high" : ""}">30 days ${nf.format(month)} / ${nf.format(allowance)} (${mpct}%)</small>`}${spend(s)}</div>`;
 }
 
 // OpenSky credits left today (resets 00:00 UTC). Positions pause below the reserve.
@@ -156,6 +157,14 @@ function openskyKpi(s) {
     <label>OpenSky left today</label><b>${left == null ? "—" : nf.format(left)}<em>/ ${nf.format(total)}</em></b>
     ${pct == null ? `<small class="month">no call yet</small>` : `<i class="bar"><i style="width:${pct}%"></i></i>`}
     ${left != null && left <= reserve ? `<small class="month full">paused until 00:00Z</small>` : ""}</div>`;
+}
+
+// Spend per cycle and per hour, as the API counts it (all calls, follow-up cycles included).
+function spend(s) {
+  const bits = [];
+  if (s.last_cycle_credits != null) bits.push(`last cycle ${nf.format(s.last_cycle_credits)}`);
+  if (s.credits_last_hour != null) bits.push(`last hour ${nf.format(s.credits_last_hour)}`);
+  return bits.length ? `<small class="month">${bits.join(" · ")}</small>` : "";
 }
 
 // ---------------------------------------------------------------- collection method
@@ -401,6 +410,7 @@ function renderAlertPage() {
     ["Planned route", `${code(a.origin)} → ${code(a.planned_destination)}`],
     ["Detected", hm(a.detected_at)],
     ["Confidence", a.candidate_confirmed ? "confirmed" : a.confidence != null ? `${BAND_PT[a.confidence_band] || "—"} · ${a.confidence.toFixed(2).replace(".", ",")}` : "—"],
+    ...flightFacts(a, null).filter(([k]) => ["Aircraft", "Callsign", "Squawk", "Took off", "ETA"].includes(k)),
     ["Altitude · speed", last && last.altitude_ft != null ? `${nf.format(last.altitude_ft)} ft${last.ground_speed_kt != null ? ` · ${last.ground_speed_kt} kt` : ""}` : "—"],
     ["Actual landing", a.actual_landing_at ? `${hm(a.actual_landing_at)}${a.actual_landing_airport ? " · " + code(a.actual_landing_airport) : ""}` : "—"],
     [a.status === "closed" ? "Closed" : "Leaves the list", a.status === "closed" ? `${hm(a.closed_at)} · ${CLOSURE[a.closure_reason] || esc(a.closure_reason)}` : a.closes_at ? hm(a.closes_at) : "30 min after landing"],
@@ -590,15 +600,34 @@ function fit(animate) {
   (animate ? M.svg.transition().duration(750) : M.svg).call(M.zoom.transform, t);
 }
 
+// Flight facts shown on the map card and the alert page: only what the API sends.
+const EMERGENCY = { "7500": "hijack", "7600": "radio failure", "7700": "emergency" };
+function flightFacts(f, pos) {
+  const rows = [];
+  const add = (k, v) => { if (v != null && v !== "") rows.push([k, v]); };
+  add("Aircraft", [f.aircraft_type, f.registration].filter(Boolean).map(esc).join(" · ") || null);
+  add("Callsign", f.callsign ? `<span class="mono">${esc(f.callsign)}</span>` : null);
+  if (pos) {
+    const vr = pos.vertical_rate_fpm;
+    const trend = vr == null || Math.abs(vr) < 300 ? "" : vr > 0 ? ` <span class="vr">▲ ${nf.format(vr)} fpm</span>` : ` <span class="vr">▼ ${nf.format(-vr)} fpm</span>`;
+    add("Altitude", pos.altitude_ft != null ? `${nf.format(pos.altitude_ft)} ft${trend}` : null);
+    add("Speed", pos.ground_speed_kt != null ? `${pos.ground_speed_kt} kt` : null);
+    add("Heading", pos.heading_deg != null ? `${pos.heading_deg}°` : null);
+  }
+  if (f.squawk) add("Squawk", EMERGENCY[f.squawk] ? `<b class="sq">${esc(f.squawk)} · ${EMERGENCY[f.squawk]}</b>` : esc(f.squawk));
+  add("Took off", f.takeoff_at ? hm(f.takeoff_at) : null);
+  add("ETA", f.eta ? hm(f.eta) : null);
+  const src = f.source || (f.collection_method === "hybrid" ? "OpenSky" : null);
+  if (pos) add("Last data", `${agoTxt(ago(pos.observed_at))}${pos.observed_at ? ` · ${new Date(pos.observed_at).toISOString().slice(11, 19)}Z` : ""}${src ? ` · ${esc(src === "fr24" ? "FR24" : src === "opensky" ? "OpenSky" : src)}` : ""}`);
+  return rows;
+}
 function showPopup(f, e) {
   const p = $("popup"), host = $("map").getBoundingClientRect(), pos = f.position;
+  const rows = [["Route", `${code(f.origin)} → ${code(f.planned_destination)}`], ...flightFacts(f, pos)];
   p.innerHTML = `<button class="x" aria-label="Close">×</button><div class="flight">${fl(f)}</div>
-    <dl><dt>Route</dt><dd>${code(f.origin)} → ${code(f.planned_destination)}</dd>
-    <dt>Altitude</dt><dd>${pos.altitude_ft != null ? nf.format(pos.altitude_ft) + " ft" : "—"}</dd>
-    <dt>Speed</dt><dd>${pos.ground_speed_kt != null ? pos.ground_speed_kt + " kt" : "—"}</dd>
-    <dt>Last data</dt><dd>${agoTxt(ago(pos.observed_at))}</dd></dl>`;
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
   p.hidden = false;
-  p.style.left = Math.max(8, Math.min(e.clientX - host.left + 14, host.width - 244)) + "px";
+  p.style.left = Math.max(8, Math.min(e.clientX - host.left + 14, host.width - 274)) + "px";
   p.style.top = Math.max(8, Math.min(e.clientY - host.top + 14, host.height - p.offsetHeight - 10)) + "px";
   p.querySelector(".x").onclick = hidePopup;
 }
@@ -761,3 +790,39 @@ setInterval(() => {
   if (S.route.view === "hist") loadHistory();
 }, REFRESH_MS);
 setInterval(renderTop, 15_000);
+
+// Countdown to the next collection cycle. Uses /summary.next_cycle_at when the API sends it,
+// otherwise the last cycle plus the active method's interval.
+let reloadedFor = null;
+function nextCycleAt() {
+  const s = S.summary;
+  if (!s) return null;
+  if (s.next_cycle_at) return new Date(s.next_cycle_at);
+  const opt = S.methods && S.methods.options.find((o) => o.id === S.methods.active);
+  if (!s.last_cycle_at || !opt || opt.interval_minutes == null) return null;
+  return new Date(new Date(s.last_cycle_at).getTime() + opt.interval_minutes * 60000);
+}
+function tick() {
+  const el = $("nextc");
+  if (!el) return;
+  const last = S.summary && S.summary.last_cycle_at ? `last ${new Date(S.summary.last_cycle_at).toISOString().slice(11, 19)}Z` : "";
+  const at = nextCycleAt();
+  if (!at) { el.textContent = last; return; }
+  const sec = Math.round((at - Date.now()) / 1000);
+  const pre = last ? last + " · " : "";
+  if (sec > 0) {
+    const h = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = String(sec % 60).padStart(2, "0");
+    el.textContent = `${pre}next in ${h ? `${h}:${String(mm).padStart(2, "0")}` : mm}:${ss}`;
+    el.classList.remove("due");
+  } else {
+    el.textContent = pre + (sec > -300 ? "next cycle running…" : "next cycle overdue: is the worker running?");
+    el.classList.add("due");
+    // Fetch the new numbers shortly after the cycle should have finished (once per cycle).
+    if (sec <= -20 && reloadedFor !== at.getTime()) { reloadedFor = at.getTime(); loadLive(); loadMethods(); }
+  }
+  if (S.summary && S.summary.next_follow_up_at) {
+    const f = Math.round((new Date(S.summary.next_follow_up_at) - Date.now()) / 1000);
+    if (f > 0 && f < sec) el.textContent += ` · alert check in ${f}s`;
+  }
+}
+setInterval(tick, 1000);
