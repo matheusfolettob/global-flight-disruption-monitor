@@ -173,6 +173,11 @@ class Flightradar24Provider(FlightDataProvider):
                 "collection paused until the 24 h total drops"
             )
 
+    def drain_raw(self) -> list[dict]:
+        """FR24 answers since the last call, for provider_raw_records."""
+        raw, self.client.raw_log = self.client.raw_log, []
+        return raw
+
     @property
     def credits_spent_total(self) -> int:
         """Estimated FR24 credits spent by this process; a cycle stores the difference."""

@@ -4,6 +4,7 @@ O ciclo (``app.alerts.cycle``) busca os voos no provedor, grava, roda a detecç�
 eventos e alertas. Todo o estado fica no banco: reiniciar o worker não perde nem duplica nada.
 """
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -58,6 +59,16 @@ def _seed_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> No
         provider.last_reported = credits
 
 
+def _seed_fr24_areas(provider: FlightDataProvider, session) -> None:
+    """After a restart, reuse the search areas, so the capped calls are not paid again."""
+    client = getattr(provider, "client", None)
+    if client is None or not hasattr(client, "areas") or client.areas:
+        return
+    value = runtime.get_value(session, runtime.FR24_AREAS)
+    if value:
+        client.areas = json.loads(value)
+
+
 def _resume_fr24(provider: FlightDataProvider, session, now: datetime) -> None:
     """After a restart, continue FR24 discovery where it stopped (see provider.resume)."""
     if not hasattr(provider, "resume") or provider.last_window_end is not None:
@@ -93,6 +104,9 @@ def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> No
     window_end = getattr(provider, "last_window_end", None)
     if window_end is not None:
         runtime.set_value(session, runtime.FR24_WINDOW_END, window_end.isoformat())
+    areas = getattr(getattr(provider, "client", None), "areas", None)
+    if areas:
+        runtime.set_value(session, runtime.FR24_AREAS, json.dumps(areas))
     session.commit()
 
 
@@ -154,6 +168,7 @@ class Worker:
             if hasattr(provider, "airlines"):
                 provider.airlines = airlines
             _seed_fr24_usage(provider, session, now)
+            _seed_fr24_areas(provider, session)
             _resume_fr24(provider, session, now)
             result = run_cycle(
                 session,

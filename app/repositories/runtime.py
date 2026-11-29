@@ -150,6 +150,8 @@ def position_providers(method: str) -> list[str]:
 
 
 FR24_WINDOW_END = "fr24_window_end"
+# Search areas per airline that answered below FR24's 20-flight cap (see FR24Client.areas).
+FR24_AREAS = "fr24_areas"
 
 
 def fr24_flying_ids(session: Session, since: datetime) -> set[str]:

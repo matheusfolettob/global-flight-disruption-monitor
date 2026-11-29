@@ -63,10 +63,20 @@ USED = [0]
 
 
 def make_client(handler):
-    return FR24Client(
+    client = FR24Client(
         "token",
         http=httpx.Client(base_url="https://fr24.test", transport=httpx.MockTransport(handler)),
     )
+    client.sleep = lambda seconds: None  # the rate-limit wait, instant in tests
+    return client
+
+
+def in_bounds(request, rows):
+    """Rows inside the call's bounds (north,south,west,east), as FR24 filters them."""
+    if "bounds" not in request.url.params:
+        return rows
+    north, south, west, east = map(float, request.url.params["bounds"].split(","))
+    return [r for r in rows if south <= r["lat"] < north and west <= r["lon"] < east]
 
 
 def recorded(calls):
@@ -74,11 +84,11 @@ def recorded(calls):
         calls.append(request)
         path = request.url.path
         if path.endswith("/live/flight-positions/full"):
-            return httpx.Response(200, json={"data": LIVE})
+            return httpx.Response(200, json={"data": in_bounds(request, LIVE)})
         if path.endswith("/live/flight-positions/light"):
             wanted = request.url.params.get("callsigns", "").split(",")
             if "operating_as" in request.url.params:  # full search, light detail
-                wanted = [r["callsign"] for r in LIVE]
+                wanted = [r["callsign"] for r in in_bounds(request, LIVE)]
             rows = [
                 {k: r[k] for k in ("fr24_id", "callsign", "lat", "lon", "track", "alt",
                                     "gspeed", "vspeed", "timestamp")}
@@ -115,8 +125,10 @@ def test_one_live_positions_call_per_airline_within_the_rate_limit():
     client.clock = lambda: clock[0]
     client.sleep = lambda s: waits.append(s) or clock.__setitem__(0, clock[0] + s)
     client.live_positions([f"A{i:02d}" for i in range(12)])
-    assert [c.url.params["operating_as"] for c in calls] == [f"A{i:02d}" for i in range(12)]
-    assert len(waits) == 1 and waits[0] > 59  # call 11 waits for the minute to pass
+    asked = list(dict.fromkeys(c.url.params["operating_as"] for c in calls))
+    assert asked == [f"A{i:02d}" for i in range(12)]  # never two airlines in one call
+    assert len(calls) == 12 * 4  # first cycle: the world in four quarters per airline
+    assert len(waits) == 4 and min(waits) > 59  # 10 calls per minute at most
     # FR24 returns 20 flights when no limit is sent: the limit always goes.
     assert all(c.url.params["limit"] == "30000" for c in calls)
 
@@ -129,13 +141,16 @@ def test_light_positions_cost_6_and_take_origin_and_destination_from_the_summary
         make_client(recorded(calls)), ["VLG"], collection="positions", positions_detail="light"
     )
     (s,) = provider.fetch_snapshots(NOW)
-    (live,) = [c for c in calls if "/live/flight-positions/" in c.url.path]
-    assert live.url.path.endswith("/light") and live.url.params["operating_as"] == "VLG"
+    live = [c for c in calls if "/live/flight-positions/" in c.url.path]
+    assert all(c.url.path.endswith("/light") for c in live)
+    assert {c.url.params["operating_as"] for c in live} == {"VLG"}
     assert (s.key.airline_code, s.key.origin_icao) == ("VLG", "LEMD")
     assert s.planned_destination_icao == "LEBL"
     assert s.position.altitude_ft == 21000
     assert provider.last_counts["VLG"] == 1
-    assert provider.client.total_spent == 6 + 1  # positions light + one summary light
+    # Positions light (6) + one summary light (1) + 3 empty quarters of the world (1 each).
+    assert provider.client.total_spent == 6 + 1 + 3
+    assert provider.client.areas["VLG"] == [""]  # few flights: one world call next cycle
 
 
 def test_path_headers_and_airline_filter():
@@ -178,8 +193,10 @@ def test_flight_that_left_live_list_is_followed_until_landing():
     assert landed.actual_arrival_icao == "LERS"
     assert landed.actual_arrival_at == datetime(2026, 11, 28, 17, 10, tzinfo=UTC)
     assert landed.position is None
-    # Uma chamada ao vivo e uma de resumo (os dois voos cabem num lote de 15).
-    assert len(calls) == 2
+    # Live positions in the four quarters of the world (first cycle), then one summary call
+    # (both flights fit in one batch).
+    assert len([c for c in calls if "/live/" in c.url.path]) == 4
+    assert len([c for c in calls if "/flight-summary/" in c.url.path]) == 1
 
 
 def test_errors_are_translated():
@@ -348,9 +365,9 @@ def test_full_search_reads_each_summary_once_and_follows_suspects_every_minute()
     provider.fetch_snapshots(NOW)
     provider.fetch_snapshots(NOW + timedelta(minutes=15))
     paths = [c.url.path for c in calls if not c.url.path.endswith("/usage")]
-    # Positions every cycle; the summary of the new flight only once.
-    assert paths == [
-        "/api/live/flight-positions/full",
+    # First cycle: one positions call per quadrant; quiet quadrants then merge back
+    # into one world area. The summary of the new flight is read only once.
+    assert paths == ["/api/live/flight-positions/full"] * 4 + [
         "/api/flight-summary/light",
         "/api/live/flight-positions/full",
     ]
@@ -378,8 +395,9 @@ def test_extra_search_of_one_airline_does_not_treat_other_flights_as_landed():
     provider.extra_airlines = ["IBE"]
     provider.fetch_snapshots(NOW + timedelta(minutes=2))
     paths = [c.url.path for c in calls if not c.url.path.endswith("/usage")]
-    # Only IBE searched; the Vueling flight is not read again as if it had left the feed.
-    assert paths == ["/api/live/flight-positions/full"]
+    # Only IBE searched (one call per quadrant on its first search); the Vueling
+    # flight is not read again as if it had left the feed.
+    assert paths == ["/api/live/flight-positions/full"] * 4
     assert calls[-1].url.params["operating_as"] == "IBE"
     assert provider.last_counts == {"VLG": 1, "IBE": 0}
 
@@ -388,6 +406,46 @@ def test_cycle_credits_are_the_sum_of_all_calls():
     provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], collection="positions")
     before = provider.credits_spent_total
     provider.fetch_snapshots(NOW)
-    # Positions full 8 (1 flight) + summary light 1 (live): 9, not just the last call's 1.
-    assert provider.credits_spent_total - before == 9
+    # Positions full 8 (1 flight) + 3 empty quadrants at 1 each + summary light 1 (live):
+    # 12, not just the last call's 1.
+    assert provider.credits_spent_total - before == 12
     assert provider.client.last_cost == 1
+
+
+def test_capped_area_is_split_until_every_flight_is_found():
+    """The Explorer plan answers 20 flights per call at most: a full answer splits the area in
+    four, the smaller areas are reused next cycle, and quiet areas merge back."""
+    from app.providers.fr24 import client as c
+
+    # 45 flights of one airline in the south-west quarter (Brazil), 1 in the north-east.
+    planes = [{"fr24_id": f"b{i}", "lat": -5 - i * 0.5, "lon": -40 - i * 0.3} for i in range(45)]
+    planes.append({"fr24_id": "e1", "lat": 40.0, "lon": 2.0})
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        north, south, west, east = map(float, request.url.params["bounds"].split(","))
+        inside = [p for p in planes if south <= p["lat"] < north and west <= p["lon"] < east]
+        return httpx.Response(200, json={"data": inside[:20]})  # the plan's cap
+
+    client = make_client(handler)
+    client.sleep = lambda s: None
+    rows = client.live_positions(["AZU"], "light")
+    assert {r["fr24_id"] for r in rows} == {p["fr24_id"] for p in planes}  # all 46, once each
+    assert all(r["operating_as"] == "AZU" for r in rows)
+    first = len(calls)
+    assert all(len(k) <= c.MAX_SPLIT_DEPTH for k in client.areas["AZU"])
+
+    calls.clear()
+    rows = client.live_positions(["AZU"], "light")
+    assert len(rows) == 46
+    assert len(calls) <= first  # next cycle starts from the areas that worked: no capped calls
+    assert all(len(r.json()["data"]) < 20 for r in [handler(q) for q in list(calls)])
+
+
+def test_quiet_areas_merge_back():
+    from app.providers.fr24.client import _bounds, _merge_quiet_areas
+
+    assert _merge_quiet_areas({"20": 1, "21": 0, "22": 2, "23": 3, "3": 0}, 20) == ["2", "3"]
+    assert _merge_quiet_areas({"20": 9, "21": 9, "22": 2, "23": 3}, 20) == ["20", "21", "22", "23"]
+    assert _bounds("2") == "0.000,-90.000,-180.000,0.000"  # north,south,west,east

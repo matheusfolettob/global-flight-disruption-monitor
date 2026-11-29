@@ -30,6 +30,12 @@ MAX_IDS_PER_CALL = 15  # limite do SDK para listas em query string
 # FR24 allows 10 requests per minute (Explorer): the client waits rather than get a 429.
 MAX_CALLS_PER_MINUTE = 10
 MAX_POSITIONS_LIMIT = 30000  # FR24 docs: "limit: Limit of results. Max 30000."
+# "Response limit" of the FR24 plan (pricing page): Explorer 20 flights per answer, Essential
+# 300, Advanced unlimited, whatever ``limit`` says (seen on 2026-11-29: AZU 20, ETD 20, SVA 20
+# with flights left out). A full answer means "maybe more": the area is split in four and
+# searched again (see live_positions). FR24_RESPONSE_LIMIT sets it.
+RESULTS_PER_CALL = 20
+MAX_SPLIT_DEPTH = 6  # world / 4^6: areas of about 2.8° x 5.6°
 
 # Credits per returned flight (FR24 credit table, Explorer plan). An empty answer costs 1.
 CREDITS_PER_ROW = {
@@ -55,7 +61,15 @@ class FR24Client:
         timeout: float = 30,
         http: httpx.Client | None = None,
         positions_limit: int = MAX_POSITIONS_LIMIT,
+        results_per_call: int = RESULTS_PER_CALL,
     ):
+        self.results_per_call = results_per_call
+        # Areas that answered below the cap last cycle, per airline (quadtree keys: "" is the
+        # world, each digit a quarter 0 NW, 1 NE, 2 SW, 3 SE). Reused so the next cycle does
+        # not pay the capped calls again.
+        self.areas: dict[str, list[str]] = {}
+        # Every answer, for provider_raw_records (debugging, kept 30 days).
+        self.raw_log: list[dict] = []
         # FR24 returns only 20 flights when no limit is sent.
         self.positions_limit = max(1, min(positions_limit, MAX_POSITIONS_LIMIT))
         self.prefix = "/api"
@@ -138,6 +152,9 @@ class FR24Client:
         body = response.json()
         rows = body.get("data") or [] if isinstance(body, dict) else []
         self._charge(path, rows)
+        self.raw_log.append(
+            {"path": path, "params": params, "at": datetime.now(UTC).isoformat(), "data": rows}
+        )
         return rows
 
     def _throttle(self) -> None:
@@ -158,15 +175,47 @@ class FR24Client:
         ``limit`` is always sent: without it FR24 returns 20 flights at most.
         ``detail`` "light" (6 credits per flight) has no airline field: each row is tagged with
         the airline asked for, which the operating_as filter guarantees (also done when the
-        full answer leaves operating_as empty)."""
+        full answer leaves operating_as empty).
+
+        The Explorer plan answers at most ``results_per_call`` flights per call, whatever the
+        limit: a full answer may be cut, so that area is split in four and each quarter
+        searched again, down to MAX_SPLIT_DEPTH. The areas that answered below the cap are
+        reused next cycle (four sibling areas with few flights merge back), so a capped call
+        is paid once, not every cycle. Each flight is returned once (by fr24_id)."""
         rows: list[dict] = []
         for airline in operating_as:
+            rows.extend(self._airline_positions(airline, detail))
+        return rows
+
+    def _airline_positions(self, airline: str, detail: str = "full") -> list[dict]:
+        found: dict[str, dict] = {}
+        counts: dict[str, int] = {}
+        # First time: the world in four quarters (a world call would be capped anyway).
+        queue = list(self.areas.get(airline) or ["0", "1", "2", "3"])
+        while queue:
+            key = queue.pop(0)
             params = {"operating_as": airline, "limit": self.positions_limit}
-            for row in self._get(f"/live/flight-positions/{detail}", params):
+            if key:
+                params["bounds"] = _bounds(key)
+            answer = self._get(f"/live/flight-positions/{detail}", params)
+            for row in answer:
+                # The filter guarantees the airline even when FR24 leaves operating_as empty.
                 if not row.get("operating_as"):
                     row["operating_as"] = airline
-                rows.append(row)
-        return rows
+                if row.get("fr24_id"):
+                    found[row["fr24_id"]] = row
+            if len(answer) >= self.results_per_call and len(key) < MAX_SPLIT_DEPTH:
+                logger.info(
+                    "FR24 %s: %s flights in area '%s' (cap): splitting it",
+                    airline, len(answer), key or "world",
+                )  # fmt: skip
+                queue += [key + q for q in "0123"]
+                continue
+            if len(answer) >= self.results_per_call:
+                logger.warning("FR24 %s: area '%s' still capped at the smallest size", airline, key)
+            counts[key] = len(answer)
+        self.areas[airline] = _merge_quiet_areas(counts, self.results_per_call)
+        return list(found.values())
 
     def _batched(self, path: str, name: str, values: list[str]) -> list[dict]:
         rows: list[dict] = []
@@ -217,3 +266,40 @@ class FR24Client:
     def flight_track(self, fr24_id: str) -> list[dict]:
         data = self._get("/flight-tracks", {"flight_id": fr24_id})
         return (data[0].get("tracks") or []) if data else []
+
+
+def _box(key: str) -> tuple[float, float, float, float]:
+    """North, south, west, east of a quadtree key (digits 0 NW, 1 NE, 2 SW, 3 SE)."""
+    north, south, west, east = 90.0, -90.0, -180.0, 180.0
+    for q in key:
+        mid_lat, mid_lon = (north + south) / 2, (west + east) / 2
+        north, south = (north, mid_lat) if q in "01" else (mid_lat, south)
+        west, east = (west, mid_lon) if q in "02" else (mid_lon, east)
+    return north, south, west, east
+
+
+def _bounds(key: str) -> str:
+    """FR24 ``bounds``: north,south,west,east."""
+    return ",".join(f"{v:.3f}" for v in _box(key))
+
+
+def _merge_quiet_areas(counts: dict[str, int], cap: int) -> list[str]:
+    """Areas for the next cycle: four sibling areas with few flights in all become their parent
+    again (fewer calls; the 1-credit empty answers stop)."""
+    areas = dict(counts)
+    merged = True
+    while merged:
+        merged = False
+        for key in sorted(areas, key=len, reverse=True):
+            if not key or key not in areas:
+                continue
+            parent = key[:-1]
+            siblings = [parent + q for q in "0123"]
+            if all(s in areas for s in siblings):
+                total = sum(areas[s] for s in siblings)
+                if total < cap // 2:
+                    for s in siblings:
+                        del areas[s]
+                    areas[parent] = total
+                    merged = True
+    return sorted(areas) or [""]

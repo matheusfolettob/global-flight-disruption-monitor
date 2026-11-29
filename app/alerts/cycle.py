@@ -11,9 +11,9 @@ voo não abre outro. Uma segunda ocorrência no mesmo voo fica para depois do MV
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -99,6 +99,7 @@ def run_cycle(
     session.flush()
 
     spent_before = getattr(provider, "credits_spent_total", None)
+    calls_before = getattr(getattr(provider, "client", None), "calls", None)
     try:
         snapshots = provider.fetch_snapshots(now)
     except ProviderError as exc:
@@ -106,6 +107,7 @@ def run_cycle(
         snapshots = []
         result.errors.append(f"provider: {exc}")
     result.snapshots_received = len(snapshots)
+    _store_raw(session, provider, provider_id, run.id, now)
     budget = _TrackBudget(settings.max_tracks_per_cycle)
 
     for snapshot in snapshots:
@@ -146,7 +148,7 @@ def run_cycle(
     session.commit()
     logger.info(
         "Ciclo: provedor=%s snapshots=%d novos=%d eventos_alterados=%d expirados=%d erros=%d "
-        "creditos=%s",
+        "creditos=%s chamadas=%s",
         provider.code,
         result.snapshots_received,
         result.snapshots_stored,
@@ -154,6 +156,7 @@ def run_cycle(
         result.events_expired,
         len(result.errors),
         run.credits_estimated,
+        provider.client.calls - calls_before if calls_before is not None else None,
     )
     return result
 
@@ -604,3 +607,26 @@ def _expire_stale_events(
             )
             expired += 1
     return expired
+
+
+RAW_RETENTION = timedelta(days=30)
+
+
+def _store_raw(
+    session: Session, provider: FlightDataProvider, provider_id, run_id, now: datetime
+) -> None:
+    """Keep the provider's raw answers 30 days for debugging (expired ones are deleted)."""
+    drain = getattr(provider, "drain_raw", None)
+    if drain is None:
+        return
+    for answer in drain():
+        session.add(
+            m.ProviderRawRecord(
+                provider_id=provider_id,
+                ingestion_run_id=run_id,
+                received_at=now,
+                payload=answer,
+                expires_at=now + RAW_RETENTION,
+            )
+        )
+    session.execute(delete(m.ProviderRawRecord).where(m.ProviderRawRecord.expires_at < now))

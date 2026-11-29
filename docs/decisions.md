@@ -95,3 +95,18 @@ and in the Master Document. The ones that affect the code so far:
   Each cycle and each event stores the method that produced it, to build a comparison base.
   The FR24 daily credit cap applies in every method; OpenSky positions pause near the end of
   its daily allowance (4,000 credits, Standard account).
+
+## Round 3 · 2026-11-29
+
+- **FR24 response limit:** the Explorer plan answers at most 20 flights per call ("Response
+  limit" on the FR24 pricing page: Explorer 20, Essential 300, Advanced unlimited), whatever
+  `limit` says. The full search asks each airline separately and splits the world into areas:
+  it starts with the four quarters, and any area that answers 20 flights is split in four and
+  asked again (down to about 2.8° x 5.6°). The areas that answered below the cap are saved and
+  reused next cycle, and four quiet neighbours merge back, so a capped answer is paid once,
+  not every cycle. Flights are counted once (by `fr24_id`). `FR24_RESPONSE_LIMIT=20`; with
+  Essential set it to 300. Matheus approved the workaround (11/29).
+- **Positions light:** the full search reads live positions light (6 credits per flight);
+  origin, destination and aircraft come from one flight summary light per new flight (11/29).
+- **Raw answers:** every FR24 answer is kept in `provider_raw_records` for 30 days, for
+  debugging, then deleted (FR24 storage rule).
