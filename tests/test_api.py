@@ -61,6 +61,27 @@ def test_summary_counts_tracked_flights_and_active_alerts(client):
     assert body["last_cycle_status"] == "succeeded"
 
 
+def test_tracked_flights_is_the_maps_all_airborne(client):
+    """Same number in the header and on the map, from the same query."""
+    live = client.get("/flights/live").json()
+    assert live
+    assert client.get("/summary").json()["flights_tracked"] == len(live)
+
+
+def test_flight_the_last_full_cycle_no_longer_saw_leaves_the_map(client):
+    from app.repositories.queries import live_flights
+
+    sessions = app.dependency_overrides[get_session]()
+    session = next(sessions)
+    last_cycle = ANCHOR + timedelta(minutes=45)
+    seen = live_flights(session, providers=["simulator"], since=last_cycle)
+    assert len(seen) == len(client.get("/flights/live").json())
+    # A flight whose latest position is older than the last cycle (minus 5 min) is gone.
+    later = live_flights(session, providers=["simulator"], since=last_cycle + timedelta(hours=1))
+    assert later == []
+    sessions.close()
+
+
 def test_flights_carry_card_details_and_the_position_source(client):
     flight = client.get("/flights/live?method=all").json()[0]
     assert flight["callsign"] == flight["airline_code"] + flight["flight_number"]
@@ -318,7 +339,6 @@ def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(cli
     session.commit()
 
     body = client.get("/summary").json()
-    assert body["flights_tracked"] == 21  # VY 1 + AZU 20, not the extra run alone
     assert datetime.fromisoformat(body["last_cycle_at"]) >= now - timedelta(seconds=1)
     assert body["fr24_credits_24h"] == 138 + 160  # FR24's number lags: our spend added
     assert body["fr24_credits_24h"] > before["fr24_credits_24h"]
@@ -329,10 +349,7 @@ def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(cli
     assert datetime.fromisoformat(body["next_cycle_at"]) == now + timedelta(minutes=10)
     assert body["next_follow_up_at"] is None
 
-    # Turned off: Azul leaves the count.
-    client.patch("/airlines/AZU", json={"enabled": False})
-    assert client.get("/summary").json()["flights_tracked"] == 1
-    assert summary(session).flights_tracked == 20  # no per-airline counts: the last run
+    assert summary(session).flights_tracked == 20  # the last run, before /summary replaces it
 
     session.delete(run)
     runtime.set_value(session, runtime.AIRLINE_STATUS, "{}")

@@ -54,15 +54,9 @@ def summary(session: SessionDep) -> Summary:
     settings = get_settings()
     active_method = runtime.active_method(session, settings)
     enabled = runtime.enabled_airlines(session, settings)
-    flights_by_airline = None
-    if active_method == runtime.FR24:
-        status = runtime.airline_status(session)
-        flights_by_airline = {
-            icao: status[icao].get("flights", 0) for icao in enabled if icao in status
-        }
-    result = queries.summary(
-        session, runtime.same_data_methods(active_method), enabled, flights_by_airline
-    )
+    result = queries.summary(session, runtime.same_data_methods(active_method), enabled)
+    # Same flights as the map's "All airborne": airborne, enabled airlines, latest data.
+    result.flights_tracked = len(_live_flights(session, settings, active_method))
     # FR24 meter in every method: the number when there is one, else the reason.
     result.fr24_credits_24h = fr24_credits_24h(settings, session)
     result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
@@ -228,24 +222,34 @@ def get_alert(alert_id: uuid.UUID, session: SessionDep) -> AlertDetail:
 @app.get("/flights/live")
 def live_flights(
     session: SessionDep,
-    max_age_minutes: Annotated[int, Query(ge=1, le=360)] = 45,
+    max_age_minutes: Annotated[int | None, Query(ge=1, le=360)] = None,
     method: str | None = None,
 ) -> list[LiveFlight]:
     """Every tracked flight that is airborne, with its latest position (dashboard map).
 
-    Only flights of the active method's kind of data: simulated flights never show on the map
-    while real data is being collected, and the other way round. ``method`` picks another one;
-    ``method=all`` shows every flight.
+    By default, the flights seen since the last full cycle (and extra searches after it): the
+    same flights that "Tracked flights" counts. ``max_age_minutes`` instead keeps every
+    position that recent. Only flights of the active method's kind of data: simulated flights
+    never show on the map while real data is being collected, and the other way round.
+    ``method`` picks another one; ``method=all`` shows every flight.
     """
     if method == "all":
-        return queries.live_flights(session, max_age_minutes)
+        return queries.live_flights(session, max_age_minutes or 45)
     settings = get_settings()
+    return _live_flights(session, settings, method, max_age_minutes)
+
+
+def _live_flights(
+    session: Session, settings, method: str | None = None, max_age_minutes: int | None = None
+) -> list[LiveFlight]:
     method = method or runtime.active_method(session, settings)
+    since = None if max_age_minutes else queries.last_full_run_at(session, method)
     return queries.live_flights(
         session,
-        max_age_minutes,
+        max_age_minutes or 45,
         runtime.position_providers(method),
         runtime.enabled_airlines(session, settings),
+        since=since,
     )
 
 
