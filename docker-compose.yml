@@ -1,0 +1,25 @@
+# Local stack. In the cloud the same image runs with variables from the secret store and a
+# managed Postgres instead of the db service.
+services:
+  app:
+    build: .
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gfdm
+      POSTGRES_PASSWORD: gfdm
+      POSTGRES_DB: gfdm
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gfdm"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
