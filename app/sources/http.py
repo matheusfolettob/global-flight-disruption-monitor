@@ -80,6 +80,39 @@ def _retry_after(response: httpx.Response, *names: str) -> float | None:
     return None
 
 
+SECRET_FIELDS = {"access_token", "refresh_token", "id_token", "client_secret", "token"}
+
+
+def shorten(value, items: int = 3, depth: int = 0):
+    """First items of every list and no secret fields: enough to see a response's shape."""
+    if depth > 6:
+        return "..."
+    if isinstance(value, dict):
+        return {
+            k: "[removed]" if k.lower() in SECRET_FIELDS else shorten(v, items, depth + 1)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        head = [shorten(v, items, depth + 1) for v in value[:items]]
+        return head + ([f"... {len(value) - items} more"] if len(value) > items else [])
+    return value
+
+
+def _record(source, method, path, params, body, response: httpx.Response) -> dict:
+    try:
+        payload = response.json() if response.content else None
+    except ValueError:
+        payload = response.text[:300]
+    keep = ("x-rate-limit-remaining", "retry-after", "x-rate-limit-retry-after-seconds")
+    return {
+        "source": source,
+        "request": {"method": method, "path": path, "params": params, "json": shorten(body)},
+        "status": response.status_code,
+        "headers": {k: v for k, v in response.headers.items() if k.lower() in keep},
+        "response": shorten(payload),
+    }
+
+
 class JsonHttp:
     """Thin wrapper around ``httpx.Client`` that returns parsed JSON or raises SourceError."""
 
@@ -96,6 +129,8 @@ class JsonHttp:
         self.source = source
         self.limiter = rate_limiter or RateLimiter(None)
         self._retry_headers = retry_after_headers
+        self.recorder: list[dict] | None = None
+        """When set to a list, every exchange is appended to it (shortened, secrets removed)."""
         self._http = httpx.Client(
             base_url=base_url, headers=headers or {}, timeout=timeout, transport=transport
         )
@@ -121,6 +156,8 @@ class JsonHttp:
             raise Unavailable(self.source, f"{method} {path}: timed out") from exc
         except httpx.HTTPError as exc:
             raise Unavailable(self.source, f"{method} {path}: {exc}") from exc
+        if self.recorder is not None:
+            self.recorder.append(_record(self.source, method, path, params, json, response))
         self._raise_for(response, method, path, allow_404)
         if response.status_code == 404 and allow_404:
             return None, response
