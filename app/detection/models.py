@@ -32,6 +32,8 @@ class Closure(StrEnum):
     POST_LANDING = "post_landing_window_elapsed"
     STALE = "no_landing_reported"
     DISMISSED = "dismissed"
+    ROUTE_CORRECTED = "route_corrected"
+    """The planned route was wrong; checked with a provider, there was no diversion."""
 
 
 @dataclass(frozen=True)

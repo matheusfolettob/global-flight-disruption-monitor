@@ -21,6 +21,14 @@ def vector(state):
             state.on_ground, 216.0, 270.0, -5.0, None, 9300.0, "1000", False, 0]  # fmt: skip
 
 
+def fr24_route(orig="LEMD", dest="LEBL", actual=None, callsign="VLG2001"):
+    """FR24 flight summary light for a live flight (what the route check reads)."""
+    return {"data": [{"fr24_id": "z", "flight": "VY2001", "callsign": callsign,
+                      "orig_icao": orig, "dest_icao": dest, "dest_icao_actual": actual,
+                      "flight_ended": False, "first_seen": "2026-11-29T09:00:00Z",
+                      "last_seen": "2026-11-29T10:20:00Z"}]}  # fmt: skip
+
+
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'cycle.db'}"
@@ -103,7 +111,7 @@ def test_open_event_closes_after_three_hours_without_data(env, api):
         api.add("GET", "/api/states/all", {"states": [vector(p)]})
     api.add("GET", "/api/states/all", {"states": []})
     api.add("GET", "/api/usage", {"data": []})
-    api.add("GET", "/api/flight-summary/light", {"data": []})
+    api.add("GET", "/api/flight-summary/light", fr24_route())  # route checked: same
     st_settings = settings()
     sources = build_sources(st_settings, transport=api.transport)
     state = cycle.CycleState()

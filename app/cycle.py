@@ -8,6 +8,8 @@ One pass:
 2. Routes for callsigns seen for the first time today (route book, FR24 if missing).
 3. Store flights and new positions.
 4. Detection for every flight with a route, and for open events of flights out of sight.
+4b. Route check (B11): a suspect whose route came from the routes file is checked with
+    FR24 first. Same route -> go on; other route -> corrected, no alert; no answer -> held.
 5. Confirmation for suspects, at most every CONFIRM_EVERY_MINUTES per flight.
 6. Store events that changed, the budget, and a line in the cycles table.
 
@@ -18,15 +20,15 @@ import argparse
 import logging
 import signal
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.detection.engine import ProviderNews, evaluate, expire
-from app.detection.models import State
-from app.flows import confirmation, positions, routes
+from app.detection.models import Closure, State
+from app.flows import confirmation, positions, routes, verify
 from app.sources.factory import Sources, build_sources
 from app.sources.models import AircraftState
 from app.sources.routebook import RouteBook
@@ -38,6 +40,7 @@ logger = logging.getLogger("cycle")
 
 TRACK_MINUTES = 30
 CONFIRM_EVERY_MINUTES = 10
+VERIFY_EVERY_MINUTES = 10
 ROUTES_MAX_AGE = timedelta(hours=24)
 
 
@@ -49,6 +52,7 @@ class CycleState:
     book_loaded_at: datetime | None = None
     airports: dict = field(default_factory=dict)
     last_confirm: dict[int, datetime] = field(default_factory=dict)
+    last_verify: dict[int, datetime] = field(default_factory=dict)
     tracked: set[int] = field(default_factory=set)
     """Flights whose track Wingbits already sent (asked once per flight)."""
     last_prune: datetime | None = None
@@ -93,7 +97,16 @@ def _reload_reference(session: Session, settings: Settings, st: CycleState, now:
         st.book_loaded_at = loaded
 
 
-def _confirm(sources: Sources, flight_id: int, event, st: CycleState, now: datetime):
+def _check_route(sources: Sources, flight_id: int, route, st: CycleState, now: datetime):
+    """FR24 route check, at most every VERIFY_EVERY_MINUTES per flight (None = not now)."""
+    last = st.last_verify.get(flight_id)
+    if last and now - last < timedelta(minutes=VERIFY_EVERY_MINUTES):
+        return None
+    st.last_verify[flight_id] = now
+    return verify.check_route(route, sources.fr24)
+
+
+def _confirm(sources: Sources, flight_id: int, event, route, st: CycleState, now: datetime):
     last = st.last_confirm.get(flight_id)
     if last and now - last < timedelta(minutes=CONFIRM_EVERY_MINUTES):
         return None
@@ -103,6 +116,8 @@ def _confirm(sources: Sources, flight_id: int, event, st: CycleState, now: datet
         planned_destination_icao=event.planned_destination_icao,
         icao24=event.icao24,
         flight_number=event.flight_number,
+        origin_icao=route.origin.icao,
+        route_verified=verify.is_verified(route),
     )
     with_track = flight_id not in st.tracked
     result = confirmation.confirm(suspect, sources.fr24, sources.aeroapi, sources.wingbits,
@@ -132,6 +147,7 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
     started = time.monotonic()
     errors: dict[str, str] = {}
     stats = {"new_routes": 0, "positions_added": 0, "confirmations": 0, "events_changed": 0}
+    checks = {"routes_checked": 0, "routes_corrected": 0, "held": 0}
 
     with session_scope() as session:
         repo.load_budget(session, sources.budget)  # spent so far survives a restart
@@ -170,8 +186,38 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
             current = repo.event_for(session, flight_id)
             decision = evaluate(route, track, st.airports, current, now)
             event, reasons = decision.event, list(decision.reasons)
-            if decision.ask_providers and event is not None:
-                result = _confirm(sources, flight_id, event, st, now)
+            ask = decision.ask_providers
+
+            # 4b. No alert on a route that only came from the routes file (B11).
+            if event is not None and not verify.is_verified(route):
+                check = _check_route(sources, flight_id, route, st, now)
+                if check is not None and check.verified:
+                    checks["routes_checked"] += 1
+                    repo.set_route(session, flight, check.route)
+                    old_route, route = route, check.route
+                    if check.changed:
+                        checks["routes_corrected"] += 1
+                        logger.info("%s route corrected by FR24: %s-%s was %s-%s",
+                                    route.callsign, route.origin.icao, route.destination.icao,
+                                    old_route.origin.icao, old_route.destination.icao)  # fmt: skip
+                        if current is not None:  # an alert opened on the wrong route
+                            event = replace(current, state=State.CLOSED, closed_at=now,
+                                            closure=Closure.ROUTE_CORRECTED)  # fmt: skip
+                            reasons = [f"route corrected by FR24 to {route.origin.icao}-"
+                                       f"{route.destination.icao}: no diversion"]  # fmt: skip
+                            ask = False
+                        else:
+                            decision = evaluate(route, track, st.airports, None, now)
+                            event, reasons = decision.event, list(decision.reasons)
+                            ask = decision.ask_providers
+                elif current is None:
+                    checks["held"] += 1
+                    logger.info("%s held: route not checked (%s)", route.callsign,
+                                check.error if check else "checked recently")  # fmt: skip
+                    event, reasons, ask = None, [], False
+
+            if ask and event is not None and event.state != State.CLOSED:
+                result = _confirm(sources, flight_id, event, route, st, now)
                 if result is not None:
                     stats["confirmations"] += 1
                     if result.track:  # Wingbits path: kept for the alert's map
@@ -209,14 +255,15 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
                 position_source=collected.source,
                 aircraft=len(latest),
                 errors=errors,
+                route_checks=checks,
                 **stats,
             )
         )
     logger.info(
         "cycle: %s aircraft from %s, %s new routes, %s positions, %s confirmations, "
-        "%s events changed%s",
+        "%s events changed, route checks %s%s",
         len(latest), collected.source, stats["new_routes"], stats["positions_added"],
-        stats["confirmations"], stats["events_changed"],
+        stats["confirmations"], stats["events_changed"], checks,
         f", errors: {list(errors)}" if errors else "",
     )  # fmt: skip
     return stats, errors

@@ -141,3 +141,5 @@ class CycleRow(Base):
     confirmations: Mapped[int] = mapped_column(Integer, default=0)
     events_changed: Mapped[int] = mapped_column(Integer, default=0)
     errors: Mapped[dict] = mapped_column(JSON, default=dict)
+    route_checks: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    """Suspects whose route was checked with FR24, corrected, or held (B11)."""

@@ -17,7 +17,8 @@ const ORDER = ["confirmed", "possible", "landed"];
 const KIND = { diversion: "Diversion", return_to_origin: "Return to origin" };
 const BAND = { low: 1, medium: 2, high: 3 };
 const BASIS = { inferred: "estimated", observed: "seen on the ground", provider: "reported by provider" };
-const CLOSURE = { post_landing_window_elapsed: "30 min after landing", no_landing_reported: "No data for 3 h", dismissed: "Dismissed" };
+const CLOSURE = { post_landing_window_elapsed: "30 min after landing", no_landing_reported: "No data for 3 h", dismissed: "Dismissed", route_corrected: "Route was wrong (corrected)" };
+const ROUTE_SOURCE = { fr24: "checked with FR24", routebook: "routes file, unverified", adsblol: "adsb.lol, unverified" };
 const SOURCE = { opensky: "OpenSky", wingbits: "Wingbits", fr24: "FR24", aeroapi: "AeroAPI", adsblol: "adsb.lol" };
 const PLANE = "M0,-11 L2,-4 L10,1 L10,3 L2,1 L1.5,7 L4,9 L4,10.5 L0,9.5 L-4,10.5 L-4,9 L-1.5,7 L-2,1 L-10,3 L-10,1 L-2,-4 Z";
 const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
@@ -96,7 +97,14 @@ function renderTop() {
     return `<span class="src-item"><b>${esc(SOURCE[x.source] || x.source)}</b>${x.configured ? "" : ' <span class="upd">(no key)</span>'}
       <span class="src-bar"><i class="${pct > 80 ? "hot" : ""}" style="width:${pct.toFixed(1)}%"></i></span>
       <span class="src-num">${fmt(x, x.used)} / ${fmt(x, x.limit)} ${x.unit === "usd" ? "" : esc(x.unit)} · ${esc(x.period)}</span></span>`;
-  }).join("") + (errs.length ? `<span class="err">Last cycle: ${errs.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ")}</span>` : "");
+  }).join("") + routeChecks(s) + (errs.length ? `<span class="err">Last cycle: ${errs.map(([k, v]) => `${esc(k)}: ${esc(v)}`).join(" · ")}</span>` : "");
+}
+
+function routeChecks(s) {
+  const r = s.route_checks_24h;
+  if (!r) return "";
+  return `<span class="src-item" title="Suspects checked with FR24 before any alert (B11), last 24 h"><b>Route checks</b>
+    <span class="src-num">${r.routes_checked} checked · ${r.routes_corrected} corrected · ${r.held} held · 24 h</span></span>`;
 }
 
 // ---------------------------------------------------------------- alert center
@@ -336,6 +344,7 @@ function flightFacts(f) {
   const rows = [];
   const add = (k, v) => { if (v != null && v !== "") rows.push([k, v]); };
   add("Route", `${esc(f.origin || "?")} → ${esc(f.destination || "?")}`);
+  add("Route from", f.route_source ? `<span class="${f.route_verified ? "" : "unv"}">${esc(ROUTE_SOURCE[f.route_source] || f.route_source)}</span>` : null);
   add("Callsign", esc(f.callsign));
   if (f.on_ground) add("Status", "on the ground");
   const vr = f.vertical_rate_fpm;
