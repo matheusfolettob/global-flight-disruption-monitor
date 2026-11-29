@@ -26,7 +26,12 @@ if ! grep -q '^RUN_MODE=live' .env; then
 fi
 
 say "Starting: database, migrations, airports and routes, cycle, dashboard..."
-docker compose up -d --build
+if ! docker compose up -d --build; then
+  say "Something did not start. Status and the last lines of the setup step:"
+  docker compose ps -a
+  docker compose logs --tail 40 migrate
+  exit 1
+fi
 
 printf '\nWaiting for the dashboard'
 for _ in $(seq 1 90); do

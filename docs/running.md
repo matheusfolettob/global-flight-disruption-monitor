@@ -33,7 +33,7 @@ The dashboard can live in the Dock like an app: open http://localhost:8000 in Sa
 
 | Service | What it does |
 | --- | --- |
-| `db` | Postgres 16. Data in the `pgdata` Docker volume; reachable from the Mac on port 5433 |
+| `db` | Postgres 16. Data in the `data` Docker volume; reachable from the Mac on port 5433 |
 | `migrate` | On every start: migrations, OurAirports, the routes file for the monitored airlines |
 | `worker` | `python -m app.cycle`: positions → routes → detection → confirmation, every 2 minutes |
 | `web` | `uvicorn app.web.main:app`: the dashboard and its API on http://localhost:8000 |
@@ -49,3 +49,13 @@ The dashboard can live in the Dock like an app: open http://localhost:8000 in Sa
 - Sources: what each paid source spent this day or month against its cap.
 
 API docs: http://localhost:8000/api/docs. Times on screen are UTC.
+
+## The previous system's database
+
+The design before the baseline kept its database in the Docker volume
+`global-flight-disruption-monitor_pgdata` (schema version 0006). The new monitor uses its own
+volume (`..._data`) and never touches the old one. When it is no longer needed:
+
+```bash
+docker volume rm global-flight-disruption-monitor_pgdata
+```
