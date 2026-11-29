@@ -11,7 +11,7 @@ Monitors airline flights and flags when an aircraft stops heading to its planned
 Restarting from a lean baseline (2026-11-29). The previous design is in the `main` history.
 
 Done: clients for the five sources and the three flows that connect them (positions, routes,
-confirmation), tested with recorded responses. Detection rules done (`app/detection/`). Not yet: database,
+confirmation), tested with recorded responses. Detection rules (`app/detection/`) and database (`app/storage/`) done. Not yet:
 scheduler, dashboard, simulator.
 
 ## How it works
@@ -35,6 +35,7 @@ Full flow, steps, data and cost: [docs/architecture.md](docs/architecture.md).
 - [Data sources](docs/data-sources.md)
 - [API clients: calls, requests and responses](docs/api-clients.md)
 - [Detection rules](docs/detection.md)
+- [Database](docs/database.md)
 - [Decisions](docs/decisions.md)
 
 ## Configuration
