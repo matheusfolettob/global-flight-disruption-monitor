@@ -48,14 +48,15 @@ def health() -> dict[str, str]:
 def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
-    result = queries.summary(session)
+    active_method = runtime.active_method(session, settings)
+    result = queries.summary(session, runtime.same_data_methods(active_method))
     # FR24 meter in every method: the number when there is one, else the reason.
-    result.fr24_credits_24h = fr24_credits_24h(settings)
+    result.fr24_credits_24h = fr24_credits_24h(settings, session)
     result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
-    result.fr24_credits_month = fr24_credits_month(settings)
+    result.fr24_credits_month = fr24_credits_month(settings, session)
     result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
-    result.fr24_credits_note = fr24_credits_note(settings)
-    result.collection_method = runtime.active_method(session, settings)
+    result.fr24_credits_note = fr24_credits_note(settings, session)
+    result.collection_method = active_method
     if runtime.opensky_configured(settings):
         remaining, at = runtime.opensky_remaining(session)
         result.opensky_credits_remaining = remaining
@@ -83,7 +84,8 @@ def _method_options(session, settings) -> list[CollectionMethodOption]:
             "Flightradar24 only",
             f"Every {fr24_every} min, Flightradar24 flight summary for every Vueling flight in "
             f"the air. Planes move on the map every {fr24_every} min.",
-            f"About 1 FR24 credit per flight in the air per cycle: about {fr24_day:,} a day "
+            "About 1 FR24 credit per flight in the air per cycle, and 2 for the last read "
+            f"after it lands (FR24 bills ended flights as historical): about {fr24_day:,} a day "
             f"with {runtime.TYPICAL_FLIGHTS_IN_AIR} Vueling flights in the air.{cap_text}",
             fr24_every,
             fr24_day,
@@ -175,8 +177,15 @@ def list_alerts(
     """Active alerts (``status=active``) or history (``status=closed``), with filters (Q21).
 
     ``method`` keeps only alerts detected with that collection method (fr24, hybrid, simulator).
+    Active alerts default to the active method's kind of data (simulated or real, never mixed);
+    ``method=all`` shows every one.
     """
-    return queries.list_alerts(session, status, airline, date_from, date_to, limit, method)
+    methods = None
+    if method == "all":
+        method = None
+    elif method is None and status == AlertStatus.ACTIVE:
+        methods = runtime.same_data_methods(runtime.active_method(session, get_settings()))
+    return queries.list_alerts(session, status, airline, date_from, date_to, limit, method, methods)
 
 
 @app.get("/alerts/{alert_id}")
@@ -190,10 +199,20 @@ def get_alert(alert_id: uuid.UUID, session: SessionDep) -> AlertDetail:
 
 @app.get("/flights/live")
 def live_flights(
-    session: SessionDep, max_age_minutes: Annotated[int, Query(ge=1, le=360)] = 45
+    session: SessionDep,
+    max_age_minutes: Annotated[int, Query(ge=1, le=360)] = 45,
+    method: str | None = None,
 ) -> list[LiveFlight]:
-    """Every tracked flight that is airborne, with its latest position (dashboard map)."""
-    return queries.live_flights(session, max_age_minutes)
+    """Every tracked flight that is airborne, with its latest position (dashboard map).
+
+    Only flights of the active method's kind of data: simulated flights never show on the map
+    while real data is being collected, and the other way round. ``method`` picks another one;
+    ``method=all`` shows every flight.
+    """
+    if method == "all":
+        return queries.live_flights(session, max_age_minutes)
+    method = method or runtime.active_method(session, get_settings())
+    return queries.live_flights(session, max_age_minutes, runtime.position_providers(method))
 
 
 @app.get("/flights/{flight_id}/track")

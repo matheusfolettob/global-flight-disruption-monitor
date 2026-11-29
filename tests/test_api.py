@@ -193,3 +193,51 @@ def test_dashboard_switches_from_simulator_to_fr24_when_the_token_exists(client,
     bad = client.put("/collection-method", json={"method": "fr24", "interval_minutes": 0})
     assert bad.status_code == 400
     client.put("/collection-method", json={"method": "simulator", "interval_minutes": 15})
+
+
+def test_map_and_active_alerts_never_mix_simulated_and_real_data(client, monkeypatch):
+    import app.api.main as api
+    from app.core.config import Settings
+
+    monkeypatch.setattr(api, "get_settings", lambda: Settings(_env_file=None))
+    assert client.get("/flights/live").json()  # active method: simulator
+    assert client.get("/flights/live?method=fr24").json() == []
+    assert client.get("/flights/live?method=all").json()
+
+    real = Settings(_env_file=None, provider="flightradar24", fr24_api_token="t")
+    monkeypatch.setattr(api, "get_settings", lambda: real)
+    monkeypatch.setattr(api, "fr24_credits_24h", lambda *a: None)
+    monkeypatch.setattr(api, "fr24_credits_month", lambda *a: None)
+    client.put("/collection-method", json={"method": "fr24"})
+    assert client.get("/flights/live").json() == []
+    assert client.get("/alerts?status=active").json() == []
+    assert client.get("/summary").json()["active_alerts"] == 0
+    assert client.get("/alerts?status=active&method=all").json()
+    client.put("/collection-method", json={"method": "simulator"})
+
+
+def test_credit_meter_keeps_the_last_known_number_when_fr24_refuses(client, monkeypatch):
+    from app.api import credits
+    from app.core.config import Settings
+    from app.providers.base import ProviderRateLimitedError
+    from app.providers.fr24.client import FR24Client
+
+    settings = Settings(_env_file=None, fr24_api_token="t")
+    credits._cache.clear()
+    credits._errors.clear()
+    monkeypatch.setattr(FR24Client, "credits_used", lambda self, period: 4321)
+    sessions = app.dependency_overrides[get_session]()
+    session = next(sessions)
+    assert credits.fr24_credits_24h(settings, session) == 4321
+
+    def refuse(self, period):
+        raise ProviderRateLimitedError("FR24 429")
+
+    credits._cache.clear()  # as after a restart
+    monkeypatch.setattr(FR24Client, "credits_used", refuse)
+    assert credits.fr24_credits_24h(settings, session) == 4321
+    assert "last known" in credits.fr24_credits_note(settings, session)
+    credits._cache.clear()
+    credits._errors.clear()
+    session.commit()
+    sessions.close()

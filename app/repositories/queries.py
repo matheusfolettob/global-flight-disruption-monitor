@@ -39,16 +39,21 @@ def _airport(a: m.Airport | None) -> AirportOut | None:
     )
 
 
-def summary(session: Session) -> Summary:
+def summary(session: Session, methods: list[str] | None = None) -> Summary:
     last_run = session.scalar(
         select(m.IngestionRun)
         .where(m.IngestionRun.status != IngestionStatus.RUNNING)
         .order_by(m.IngestionRun.started_at.desc())
         .limit(1)
     )
-    active = session.scalar(
+    active_stmt = (
         select(func.count()).select_from(m.Alert).where(m.Alert.status == AlertStatus.ACTIVE)
     )
+    if methods:
+        active_stmt = active_stmt.join(m.FlightEvent, m.Alert.event_id == m.FlightEvent.id).where(
+            m.FlightEvent.collection_method.in_(methods)
+        )
+    active = session.scalar(active_stmt)
     return Summary(
         flights_tracked=last_run.flights_requested if last_run else 0,
         active_alerts=active or 0,
@@ -140,10 +145,13 @@ def list_alerts(
     date_to: date | None = None,
     limit: int = 500,
     method: str | None = None,
+    methods: list[str] | None = None,
 ) -> list[AlertItem]:
     stmt = _base_query()
     if method:
         stmt = stmt.where(m.FlightEvent.collection_method == method)
+    if methods:
+        stmt = stmt.where(m.FlightEvent.collection_method.in_(methods))
     if status is not None:
         stmt = stmt.where(m.Alert.status == status)
     if airline:
@@ -207,24 +215,37 @@ def get_alert(session: Session, alert_id: uuid.UUID) -> AlertDetail | None:
     )
 
 
-def live_flights(session: Session, max_age_minutes: int = 45) -> list[LiveFlight]:
+def live_flights(
+    session: Session, max_age_minutes: int = 45, providers: list[str] | None = None
+) -> list[LiveFlight]:
     """Latest position of every airborne flight.
 
     "Recent" is measured from the newest position in the database, not the wall clock, so the
     map doesn't go empty after the monitor was switched off. Flights on the ground are left out.
     """
-    newest = session.scalar(select(func.max(m.FlightPosition.observed_at)))
+    provider_ids = (
+        list(session.scalars(select(m.Provider.id).where(m.Provider.code.in_(providers))))
+        if providers is not None
+        else None
+    )
+    if provider_ids is not None and not provider_ids:
+        return []
+    newest_stmt = select(func.max(m.FlightPosition.observed_at))
+    if provider_ids is not None:
+        newest_stmt = newest_stmt.where(m.FlightPosition.provider_id.in_(provider_ids))
+    newest = session.scalar(newest_stmt)
     if newest is None:
         return []
     cutoff = newest - timedelta(minutes=max_age_minutes)
     newest_first = func.row_number().over(
         partition_by=m.FlightPosition.flight_id, order_by=m.FlightPosition.observed_at.desc()
     )
-    ranked = (
-        select(m.FlightPosition, newest_first.label("rank"))
-        .where(m.FlightPosition.observed_at >= cutoff)
-        .subquery()
+    recent = select(m.FlightPosition, newest_first.label("rank")).where(
+        m.FlightPosition.observed_at >= cutoff
     )
+    if provider_ids is not None:
+        recent = recent.where(m.FlightPosition.provider_id.in_(provider_ids))
+    ranked = recent.subquery()
     pos = aliased(m.FlightPosition, ranked)
     origin = aliased(m.Airport)
     planned = aliased(m.Airport)
