@@ -25,7 +25,7 @@ dev = ["pytest>=8", "ruff>=0.5"]
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.web" = ["static/*", "static/vendor/leaflet/*", "static/vendor/leaflet/images/*"]
+"app.web" = ["static/*", "static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

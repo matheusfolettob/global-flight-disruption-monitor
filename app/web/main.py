@@ -7,6 +7,7 @@ Endpoints
 - GET /api/live             latest position of each monitored flight (last 10 minutes)
 - GET /api/events?status=   open (default) or recent alerts
 - GET /api/events/{id}      one alert: evidence, history, airports and track
+- GET /api/flights/{id}/track   recent live positions of one flight
 - GET /health               the app and the database answer
 """
 
@@ -70,6 +71,9 @@ def _event_row(session, e: EventRow) -> dict:
         "closed_at": _iso(e.closed_at),
         "closure": e.closure,
         "last_data_at": _iso(e.last_data_at),
+        "origin_ap": _airport(session, e.origin_icao),
+        "planned_ap": _airport(session, e.planned_destination_icao),
+        "candidate_ap": _airport(session, e.airport_icao),
     }
 
 
@@ -142,8 +146,14 @@ def live():
             )  # fmt: skip
             .join(FlightRow, FlightRow.id == PositionRow.flight_id)
         ).all()
-        states = dict(s.execute(select(EventRow.flight_id, EventRow.state)
-                                .where(EventRow.state != "closed")).all())  # fmt: skip
+        events = {
+            fid: (eid, state)
+            for fid, eid, state in s.execute(
+                select(EventRow.flight_id, EventRow.id, EventRow.state).where(
+                    EventRow.state != "closed"
+                )
+            ).all()
+        }
         out, seen = [], set()
         for p, f in rows:
             if f.id in seen:
@@ -154,7 +164,13 @@ def live():
                 "origin": _code(s, f.origin_icao), "destination": _code(s, f.destination_icao),
                 "lat": p.latitude, "lon": p.longitude, "altitude_ft": p.altitude_ft,
                 "speed_kt": p.ground_speed_kt, "heading": p.heading_deg, "on_ground": p.on_ground,
-                "squawk": p.squawk, "at": _iso(p.observed_at), "event": states.get(f.id),
+                "squawk": p.squawk, "at": _iso(p.observed_at),
+                "vertical_rate_fpm": p.vertical_rate_fpm, "source": p.source,
+                "airline_icao": f.airline_icao,
+                "origin_ap": _airport(s, f.origin_icao),
+                "destination_ap": _airport(s, f.destination_icao),
+                "event": events.get(f.id, (None, None))[1],
+                "event_id": events.get(f.id, (None, None))[0],
             })  # fmt: skip
         return out
 
@@ -206,6 +222,21 @@ def event(event_id: int):
                 for p in track
             ],  # fmt: skip
         }
+
+
+@app.get("/api/flights/{flight_id}/track")
+def flight_track(flight_id: int, hours: int = 3):
+    """Live positions of one flight in the last ``hours`` (for the map when it is clicked)."""
+    since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 24))
+    with session_scope() as s:
+        flight = s.get(FlightRow, flight_id)
+        if flight is None:
+            raise HTTPException(404, "no such flight")
+        return [
+            {"lat": p.latitude, "lon": p.longitude, "at": _iso(p.observed_at),
+             "alt": p.altitude_ft, "on_ground": p.on_ground}
+            for p in repo.recent_track(s, flight, since)
+        ]  # fmt: skip
 
 
 @app.get("/")
