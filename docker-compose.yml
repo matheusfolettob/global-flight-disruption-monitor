@@ -1,25 +1,36 @@
 # Local stack. In the cloud the same image runs with variables from the secret store and a
 # managed Postgres instead of the db service.
 services:
-  app:
-    build: .
-    env_file: .env
-    depends_on:
-      db:
-        condition: service_healthy
-
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: gfdm
       POSTGRES_PASSWORD: gfdm
       POSTGRES_DB: gfdm
+    ports:
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gfdm"]
       interval: 5s
       retries: 10
+
+  # Runs once on every start: applies the migrations and loads the airports.
+  migrate:
+    build: .
+    env_file: .env
+    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build: .
+    env_file: .env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:
