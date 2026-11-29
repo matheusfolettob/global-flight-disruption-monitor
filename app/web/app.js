@@ -86,6 +86,26 @@ function setTheme(light) {
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme !== "light");
 setTheme(document.documentElement.dataset.theme === "light");
 
+// ---------------------------------------------------------------- system menu
+// Links to the raw API pages, plus a dot for GET /health.
+$("sysbtn").onclick = (e) => {
+  e.stopPropagation();
+  const open = $("sysmenu").hidden;
+  $("sysmenu").hidden = !open;
+  $("sysbtn").setAttribute("aria-expanded", open);
+  if (open) checkHealth();
+};
+document.addEventListener("pointerdown", (e) => { // pointerdown: the map zoom swallows clicks
+  if (!$("sysmenu").hidden && !e.target.closest(".sys")) { $("sysmenu").hidden = true; $("sysbtn").setAttribute("aria-expanded", false); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("sysmenu").hidden) { $("sysmenu").hidden = true; $("sysbtn").setAttribute("aria-expanded", false); $("sysbtn").focus(); } });
+async function checkHealth() {
+  let ok = false, v = "";
+  try { const h = await api("/health"); ok = h.status === "ok"; v = h.version || ""; } catch (e) { /* down */ }
+  $("health").className = "dot " + (ok ? "up" : "down");
+  $("syshead").innerHTML = ok ? `<b class="up">API is up</b>${v ? ` · version ${esc(v)}` : ""} · checked ${hm(new Date().toISOString())}` : `<b class="down">API not answering</b> · checked ${hm(new Date().toISOString())}`;
+}
+
 // ---------------------------------------------------------------- header
 function renderTop() {
   $("clock").textContent = hm(new Date().toISOString());
@@ -648,7 +668,9 @@ fetch("europe.json")
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
 loadMethods();
+checkHealth();
 setInterval(() => {
+  checkHealth();
   loadLive();
   loadMethods();
   if (S.route.view === "alert") loadDetail(S.route.id);

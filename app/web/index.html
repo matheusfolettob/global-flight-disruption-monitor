@@ -22,6 +22,22 @@
     <div class="kpis" id="kpis"></div>
     <div class="right">
       <div class="clock"><b id="clock">--:--Z</b><span>UTC time</span></div>
+      <div class="sys">
+        <button class="sysbtn" id="sysbtn" aria-expanded="false" aria-controls="sysmenu" title="API status and links"><i class="dot" id="health"></i>System</button>
+        <div class="sysmenu" id="sysmenu" hidden>
+          <p class="syshead" id="syshead">Checking the API…</p>
+          <ul>
+            <li><a href="/docs" target="_blank" rel="noopener"><b>/docs</b><span>Interactive API page: every endpoint, try them in the browser</span></a></li>
+            <li><a href="/health" target="_blank" rel="noopener"><b>/health</b><span>Is the API up, and which version</span></a></li>
+            <li><a href="/summary" target="_blank" rel="noopener"><b>/summary</b><span>Header numbers: flights, alerts, last cycle, credits</span></a></li>
+            <li><a href="/alerts?status=active" target="_blank" rel="noopener"><b>/alerts?status=active</b><span>Open alerts, as raw data</span></a></li>
+            <li><a href="/alerts?status=closed" target="_blank" rel="noopener"><b>/alerts?status=closed</b><span>Closed alerts (history), as raw data</span></a></li>
+            <li><a href="/flights/live" target="_blank" rel="noopener"><b>/flights/live</b><span>Last position of every flight in the air</span></a></li>
+            <li><a href="/collection-method" target="_blank" rel="noopener"><b>/collection-method</b><span>Active method, options, intervals and costs</span></a></li>
+            <li><a href="/redoc" target="_blank" rel="noopener"><b>/redoc</b><span>Same API reference, easier to read</span></a></li>
+          </ul>
+        </div>
+      </div>
       <button class="theme" id="theme" aria-label="Switch between dark and light mode" title="Dark / light mode"></button>
       <div class="tabs" role="tablist">
         <button role="tab" id="tab-live" aria-selected="true">Live</button>
