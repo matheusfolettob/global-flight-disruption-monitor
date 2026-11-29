@@ -26,7 +26,7 @@ if ! grep -q '^RUN_MODE=live' .env; then
 fi
 
 say "Starting: database, migrations, airports and routes, cycle, dashboard..."
-if ! docker compose up -d --build; then
+if ! docker compose up -d --build --remove-orphans; then
   say "Something did not start. Status and the last lines of the setup step:"
   docker compose ps -a
   docker compose logs --tail 40 migrate
