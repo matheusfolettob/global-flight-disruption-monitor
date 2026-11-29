@@ -45,7 +45,7 @@ class FlightDetails(BaseModel):
 
 class Summary(BaseModel):
     flights_tracked: int
-    """Flights the last cycle received from the provider (dashboard counter, Q20)."""
+    """Airborne flights of the enabled airlines in the latest data: the map's "All airborne"."""
     active_alerts: int
     last_cycle_at: datetime | None
     last_cycle_status: str | None

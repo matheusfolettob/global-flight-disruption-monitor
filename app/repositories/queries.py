@@ -44,13 +44,9 @@ def summary(
     session: Session,
     methods: list[str] | None = None,
     airlines: list[str] | None = None,
-    flights_by_airline: dict[str, int] | None = None,
 ) -> Summary:
-    """flights_by_airline: the last count of each enabled airline (FR24 full search).
-
-    An extra search reads only the airlines just turned on, so its run alone is not
-    the number of flights tracked: the sum per airline is.
-    """
+    """Header counters. flights_tracked here is the last run's count; /summary replaces it
+    with the map's airborne flights so both show the same number."""
     last_run = session.scalar(
         select(m.IngestionRun)
         .where(
@@ -75,11 +71,7 @@ def summary(
         )
     active = session.scalar(active_stmt)
     return Summary(
-        flights_tracked=(
-            sum(flights_by_airline.values())
-            if flights_by_airline
-            else (last_run.flights_requested if last_run else 0)
-        ),
+        flights_tracked=last_run.flights_requested if last_run else 0,
         active_alerts=active or 0,
         last_cycle_at=last_run.finished_at if last_run else None,
         last_cycle_status=last_run.status.value if last_run else None,
@@ -305,11 +297,29 @@ def get_alert(session: Session, alert_id: uuid.UUID) -> AlertDetail | None:
     )
 
 
+def last_full_run_at(session: Session, method: str) -> datetime | None:
+    """Start of the last finished full cycle of a method (not a follow-up or extra search)."""
+    return session.scalar(
+        select(m.IngestionRun.started_at)
+        .where(
+            m.IngestionRun.collection_method == method,
+            m.IngestionRun.status != IngestionStatus.RUNNING,
+        )
+        .order_by(m.IngestionRun.started_at.desc())
+        .limit(1)
+    )
+
+
+# A position a bit older than its cycle still belongs to it (FR24 time of the last ADS-B fix).
+CYCLE_SLACK = timedelta(minutes=5)
+
+
 def live_flights(
     session: Session,
     max_age_minutes: int = 45,
     providers: list[str] | None = None,
     airlines: list[str] | None = None,
+    since: datetime | None = None,
 ) -> list[LiveFlight]:
     """Latest position of every airborne flight.
 
@@ -329,7 +339,9 @@ def live_flights(
     newest = session.scalar(newest_stmt)
     if newest is None:
         return []
-    cutoff = newest - timedelta(minutes=max_age_minutes)
+    # since: the last full cycle, so a flight it no longer saw (landed, out of coverage)
+    # leaves the map at once instead of staying for max_age_minutes.
+    cutoff = since - CYCLE_SLACK if since else newest - timedelta(minutes=max_age_minutes)
     newest_first = func.row_number().over(
         partition_by=m.FlightPosition.flight_id, order_by=m.FlightPosition.observed_at.desc()
     )

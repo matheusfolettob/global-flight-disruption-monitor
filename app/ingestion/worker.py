@@ -19,6 +19,7 @@ from app.providers.fr24.provider import FIRST_DISCOVERY_WINDOW
 from app.providers.registry import build_provider
 from app.repositories import runtime
 from app.repositories.db import get_engine
+from app.repositories.queries import last_full_run_at
 
 logger = logging.getLogger(__name__)
 
@@ -89,24 +90,6 @@ def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> No
     if window_end is not None:
         runtime.set_value(session, runtime.FR24_WINDOW_END, window_end.isoformat())
     session.commit()
-
-
-def last_full_run_at(session, method: str) -> datetime | None:
-    """Start of the last finished full cycle of a method (not a follow-up or extra search)."""
-    from sqlalchemy import select
-
-    from app.domain.enums import IngestionStatus
-    from app.repositories import models as m
-
-    return session.scalar(
-        select(m.IngestionRun.started_at)
-        .where(
-            m.IngestionRun.collection_method == method,
-            m.IngestionRun.status != IngestionStatus.RUNNING,
-        )
-        .order_by(m.IngestionRun.started_at.desc())
-        .limit(1)
-    )
 
 
 class Worker:
