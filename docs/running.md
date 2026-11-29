@@ -42,7 +42,7 @@ The dashboard can live in the Dock like an app: open http://localhost:8000 in Sa
 
 - Status line: last cycle, the source that answered, airlines. Red when the cycle stalls.
 - Map: every monitored aircraft seen in the last 10 minutes; orange = possible, magenta =
-  confirmed. Map tiles come from CARTO/OpenStreetMap (needs internet).
+  confirmed. Map tiles come from OpenStreetMap (no key; needs internet), shown in grey so the aircraft stand out.
 - Alerts: open, or the last 7 days. An estimated airport is always marked "estimated".
   Clicking an alert shows its route on the map, the timeline of changes with their reasons,
   and the evidence.
