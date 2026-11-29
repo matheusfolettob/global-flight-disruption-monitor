@@ -1,0 +1,76 @@
+# Architecture: the lean baseline
+
+Decided on 2026-11-29. Replaces the previous collection design (Flightradar24 full search,
+1-minute follow-ups, collection methods switched in the dashboard), which cost far more than
+the plan allows and produced too many errors. That code stays in the `main` branch history.
+
+## Principle
+
+Each step uses the cheapest source that answers it. Paid sources are only called for flights
+that are already suspected of a diversion.
+
+## Flow
+
+```mermaid
+flowchart TD
+    subgraph S[External sources]
+        OS[OpenSky + Wingbits<br/>positions, free]
+        RT[Routes<br/>adsb.lol, FR24 if missing]
+        CF[FR24 + AeroAPI + Wingbits path<br/>suspects only]
+    end
+
+    A[Collect positions<br/>every 2 min, filter monitored callsigns]
+    B[Identify the flight<br/>once per flight: origin and planned destination]
+    C[Detect<br/>trajectory, squawk, landing elsewhere]
+    D{Possible diversion?}
+    E[Confirm<br/>actual destination, diverted flag, track]
+    F[Alert and dashboard<br/>Possible, Confirmed, Landed, Closed]
+    X[Nothing to store]
+
+    OS --> A
+    A --> B
+    RT --> B
+    B --> C
+    C --> D
+    D -- no --> X
+    D -- yes --> E
+    CF --> E
+    E --> F
+```
+
+## Steps
+
+| Step | Runs | Source | Produces |
+| --- | --- | --- | --- |
+| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and/or Wingbits | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
+| Identify the flight | once per flight | adsb.lol routes (free); FR24 flight summary light (1 credit) when missing | flight record: callsign, airline, flight number, origin, planned destination, route source |
+| Detect | every new position | internal rules | nothing, or a **Possible** event with estimated airport, confidence and evidence |
+| Confirm | Possible events only | FR24 `dest_icao_actual`, AeroAPI `diverted`, Wingbits path, aircraft on the ground at another airport | **Confirmed** or dismissed |
+| Close | per event | FR24 landing time | closed 30 min after landing, or 3 h after the last data |
+
+## Data
+
+| Table | Holds |
+| --- | --- |
+| `flights` | one record per flight and where its route came from |
+| `positions` | monitored flights only; kept 7 days, longer when the flight has an event |
+| `events` | state, airport, confidence, evidence and history |
+| `source_usage` | calls and credits per source per day |
+
+## Cost
+
+| Source | Use | Monthly cost |
+| --- | --- | --- |
+| OpenSky | world snapshot every 2 min (2,880 of 4,000 daily credits) | free |
+| Wingbits | participant plan, 30,000 requests | free |
+| adsb.lol | routes | free |
+| Flightradar24 Explorer | suspects and missing routes | US$ 9 |
+| AeroAPI Personal | suspects only, capped at US$ 4.50 | free tier |
+
+## Open questions
+
+- Wingbits: maximum area per query (`features.geoQueryMaxNm` in `/v1/account/usage`) and
+  whether a batch of areas counts as one request. Decides primary vs backup position source.
+- When FR24 fills `dest_icao_actual` in a real diversion: during the flight or after landing.
+- Quality of adsb.lol routes for the monitored airlines.
+- First version: Vueling only, or all monitored airlines.

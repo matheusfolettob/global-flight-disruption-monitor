@@ -1,15 +1,18 @@
+# Secrets: every .env file stays local, except the template
+.env
+.env.*
+!.env.example
+
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
 venv/
-.env
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
-dist/
-build/
+
+# macOS
 .DS_Store
-.idea/
-.vscode/
