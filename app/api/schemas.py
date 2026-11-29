@@ -127,6 +127,14 @@ class CollectionMethodOption(BaseModel):
     credits_note: str
     available: bool
     unavailable_reason: str | None
+    interval_minutes: int
+    """Current cycle interval; both Flightradar24 methods share one interval."""
+    min_interval_minutes: int
+    max_interval_minutes: int
+    fr24_credits_per_day: int | None
+    """Estimated FR24 credits a day at this interval (None for the simulator)."""
+    fr24_daily_credit_cap: int | None
+    """Collection pauses when the last 24 h reach this, whatever the interval."""
 
 
 class CollectionMethodState(BaseModel):
@@ -136,3 +144,5 @@ class CollectionMethodState(BaseModel):
 
 class CollectionMethodChange(BaseModel):
     method: str
+    interval_minutes: int | None = None
+    """Optional: new cycle interval for this method (1 to 120 min)."""
