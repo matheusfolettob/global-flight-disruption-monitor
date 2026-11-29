@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     fr24_collection: Literal["summary", "positions"] = "summary"
     # Pause FR24 collection once the last 24 h spent this many credits (0 = no cap).
     fr24_daily_credit_cap: int = 15000
+    # Most flights FR24 returns per airline in a live positions call (FR24 sends 20 when no
+    # limit is given; its maximum is 30000). Each flight costs 8 credits per cycle.
+    fr24_max_flights_per_airline: int = 30000
     # Credits in the FR24 plan per month (Explorer account shows 60,000), for the dashboard meter.
     fr24_monthly_allowance: int = 60000
     aeroapi_key: SecretStr | None = None

@@ -23,7 +23,7 @@ def build_provider(
         token = settings.fr24_api_token.get_secret_value() if settings.fr24_api_token else ""
         if not token:
             raise ValueError("PROVIDER=flightradar24 precisa de FR24_API_TOKEN no .env")
-        client = FR24Client(token)
+        client = FR24Client(token, positions_limit=settings.fr24_max_flights_per_airline)
         return Flightradar24Provider(
             client,
             settings.monitored_airlines.split(","),

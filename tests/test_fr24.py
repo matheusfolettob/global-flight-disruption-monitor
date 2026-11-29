@@ -103,11 +103,20 @@ def recorded(calls):
     return handler
 
 
-def test_more_than_15_airlines_are_searched_in_batches():
+def test_one_live_positions_call_per_airline_within_the_rate_limit():
+    """A combined call cut results short (Azul 2 instead of 20): one call per airline, and
+    the client waits instead of passing FR24's 10 requests per minute."""
     calls = []
     client = make_client(recorded(calls))
-    client.live_positions([f"A{i:02d}" for i in range(20)])
-    assert [len(c.url.params["operating_as"].split(",")) for c in calls] == [15, 5]
+    waits = []
+    clock = [0.0]
+    client.clock = lambda: clock[0]
+    client.sleep = lambda s: waits.append(s) or clock.__setitem__(0, clock[0] + s)
+    client.live_positions([f"A{i:02d}" for i in range(12)])
+    assert [c.url.params["operating_as"] for c in calls] == [f"A{i:02d}" for i in range(12)]
+    assert len(waits) == 1 and waits[0] > 59  # call 11 waits for the minute to pass
+    # FR24 returns 20 flights when no limit is sent: the limit always goes.
+    assert all(c.url.params["limit"] == "30000" for c in calls)
 
 
 def test_path_headers_and_airline_filter():
