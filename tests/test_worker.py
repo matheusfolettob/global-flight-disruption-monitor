@@ -172,3 +172,42 @@ def test_restart_waits_for_the_scheduled_cycle_when_the_last_one_is_recent(monke
     monkeypatch.setattr(w, "last_full_run_at", lambda s, method: NOW - timedelta(minutes=20))
     old.restore(None, "fr24", 15, ["VLG"], NOW)
     assert old.due("fr24", NOW, 15)
+
+
+def test_extra_search_never_repeats_every_minute_when_saving_the_status_fails(monkeypatch):
+    """The status save failing (as with 6+ airlines before) once made the paid extra search
+    run again every minute."""
+    import app.ingestion.worker as w
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+    calls = []
+
+    class Fake:
+        code = "flightradar24"
+        collection = "positions"
+        extra_airlines: list = []
+        airlines: list = []
+        last_counts: dict = {}
+
+    worker.providers["flightradar24"] = Fake()
+    monkeypatch.setattr(w.runtime, "airline_status", lambda s: {})  # never saved
+
+    def broken_save(*a):
+        raise RuntimeError("value too long")
+
+    monkeypatch.setattr(w.runtime, "save_airline_status", broken_save)
+    monkeypatch.setattr(w, "_save_fr24_usage", lambda *a: None)
+    monkeypatch.setattr(w, "run_cycle", lambda *a: calls.append(1) or "ran")
+
+    class Session:
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    for minute in range(5):
+        worker.extra_tick(Session(), "fr24", NOW + timedelta(minutes=minute), 15, ["AZU"])
+    assert calls == [1]  # once, not five times
+    worker.extra_tick(Session(), "fr24", NOW + timedelta(minutes=15), 15, ["AZU"])
+    assert calls == [1, 1]  # and again only after the interval

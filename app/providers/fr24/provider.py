@@ -253,6 +253,12 @@ class Flightradar24Provider(FlightDataProvider):
             if airline in counts:
                 counts[airline] += 1
         self.last_counts.update(counts)
+        # Per-airline count of every search, to check FR24 against what the map shows.
+        logger.info(
+            "FR24 positions: %s rows; %s",
+            len(rows),
+            ", ".join(f"{icao} {n}" for icao, n in counts.items()),
+        )
         self._live_cache.update(live)
         for fid in live:
             self._last_live[fid] = now
