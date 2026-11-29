@@ -92,7 +92,8 @@ class RuntimeSetting(Base):
     __tablename__ = "runtime_settings"
 
     key: Mapped[str] = mapped_column(String(60), primary_key=True)
-    value: Mapped[str] = mapped_column(String(200))
+    # Text: the airline list and per-airline status grow with every airline added.
+    value: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
 
 

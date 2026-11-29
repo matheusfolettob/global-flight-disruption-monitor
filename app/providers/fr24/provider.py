@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.domain.models import ExternalFlightRef, FlightKey, FlightPosition, FlightSnapshot
 from app.providers.base import FlightDataProvider, ProviderError
-from app.providers.fr24.client import FR24Client
+from app.providers.fr24.client import MAX_IDS_PER_CALL, FR24Client
 
 logger = logging.getLogger(__name__)
 
@@ -195,13 +195,15 @@ class Flightradar24Provider(FlightDataProvider):
         # The time filter uses first_seen: each flight shows up once, when it first appears.
         start = self._last_window_end or now - FIRST_DISCOVERY_WINDOW
         start = min(start, now - self.interval) - timedelta(minutes=5)
-        found = self.client.summary_light(
-            {
-                "operating_as": ",".join(self.airlines),
-                "flight_datetime_from": start.astimezone(UTC).strftime(TIME_FORMAT),
-                "flight_datetime_to": now.astimezone(UTC).strftime(TIME_FORMAT),
-            }
-        )
+        found = []
+        for i in range(0, len(self.airlines), MAX_IDS_PER_CALL):
+            found += self.client.summary_light(
+                {
+                    "operating_as": ",".join(self.airlines[i : i + MAX_IDS_PER_CALL]),
+                    "flight_datetime_from": start.astimezone(UTC).strftime(TIME_FORMAT),
+                    "flight_datetime_to": now.astimezone(UTC).strftime(TIME_FORMAT),
+                }
+            )
         self._last_window_end = now
         fresh = {r["fr24_id"]: r for r in found if r.get("fr24_id")}
         for fid in fresh:

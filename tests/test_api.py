@@ -306,6 +306,28 @@ def test_airlines_can_be_added_turned_off_and_removed(client, monkeypatch):
     assert client.get("/flights/live").json()
 
 
+def test_many_airlines_fit(client, monkeypatch):
+    """Six or more airlines used to overflow the stored list (API answered 500)."""
+    import app.api.main as api
+    from app.core.config import Settings
+    from app.repositories import runtime
+
+    monkeypatch.setattr(api, "get_settings", lambda: Settings(_env_file=None))
+    codes = ["IB", "UX", "FR", "U2", "TP", "AF", "KL", "LH", "LX", "AZ"]
+    for code in codes:
+        assert client.post("/airlines", json={"code": code}).status_code == 201, code
+    assert len(client.get("/airlines").json()) == len(codes) + 1
+    sessions = app.dependency_overrides[get_session]()
+    session = next(sessions)
+    now = datetime.now(UTC)
+    runtime.save_airline_status(session, [a["icao"] for a in client.get("/airlines").json()],
+                                {}, now)  # fmt: skip
+    runtime.save_airlines(session, [{"icao": "VLG", "enabled": True}])
+    runtime.set_value(session, runtime.AIRLINE_STATUS, "{}")
+    session.commit()
+    sessions.close()
+
+
 def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(client, monkeypatch):
     """Azul turned on: its extra search counts in the header right away (not 15 min later)."""
     import app.api.main as api
