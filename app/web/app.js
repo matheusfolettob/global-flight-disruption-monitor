@@ -785,15 +785,17 @@ function nextCycleAt() {
 function tick() {
   const el = $("nextc");
   if (!el) return;
+  const last = S.summary && S.summary.last_cycle_at ? `last ${new Date(S.summary.last_cycle_at).toISOString().slice(11, 19)}Z` : "";
   const at = nextCycleAt();
-  if (!at) { el.textContent = ""; return; }
+  if (!at) { el.textContent = last; return; }
   const sec = Math.round((at - Date.now()) / 1000);
+  const pre = last ? last + " · " : "";
   if (sec > 0) {
     const h = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = String(sec % 60).padStart(2, "0");
-    el.textContent = `next in ${h ? `${h}:${String(mm).padStart(2, "0")}` : mm}:${ss}`;
+    el.textContent = `${pre}next in ${h ? `${h}:${String(mm).padStart(2, "0")}` : mm}:${ss}`;
     el.classList.remove("due");
   } else {
-    el.textContent = sec > -300 ? "next cycle running…" : "next cycle overdue: is the worker running?";
+    el.textContent = pre + (sec > -300 ? "next cycle running…" : "next cycle overdue: is the worker running?");
     el.classList.add("due");
     // Fetch the new numbers shortly after the cycle should have finished (once per cycle).
     if (sec <= -20 && reloadedFor !== at.getTime()) { reloadedFor = at.getTime(); loadLive(); loadMethods(); }
