@@ -5,7 +5,9 @@
 
 One pass:
 1. Positions of the monitored airlines (OpenSky, Wingbits if it fails).
-1b. Wingbits by region in Brazil, merged with OpenSky, and the two compared (B12).
+1b. Coverage grid (B13): scope of cells where the airlines fly (hourly); Wingbits asked only
+    for cells where it was shown to add aircraft (collect) and for cells due a test (probe);
+    monitored flights per cell and source, OpenSky counts and hole clues per cell.
 2. Routes for callsigns seen for the first time today (route book, FR24 if missing).
 3. Store flights and new positions.
 4. Detection for every flight with a route, and for open events of flights out of sight.
@@ -27,11 +29,14 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.coverage import footprint, grid, observe, plan, status
+from app.coverage.grid import cell_of
 from app.detection.engine import ProviderNews, evaluate, expire
 from app.detection.models import Closure, State
-from app.flows import confirmation, coverage, positions, routes, verify
+from app.flows import confirmation, positions, routes, verify
 from app.sources.convert import callsign_matches
 from app.sources.factory import Sources, build_sources
+from app.sources.http import SourceError
 from app.sources.models import AircraftState
 from app.sources.routebook import RouteBook
 from app.storage import repo
@@ -44,6 +49,7 @@ TRACK_MINUTES = 30
 CONFIRM_EVERY_MINUTES = 10
 VERIFY_EVERY_MINUTES = 10
 ROUTES_MAX_AGE = timedelta(hours=24)
+SCOPE_EVERY = timedelta(hours=1)
 
 
 @dataclass
@@ -59,8 +65,13 @@ class CycleState:
     """Flights whose track Wingbits already sent (asked once per flight)."""
     last_prune: datetime | None = None
     last_usage_sync: datetime | None = None
-    wingbits_regions_at: dict[str, datetime] = field(default_factory=dict)
-    """When each Wingbits region was last asked."""
+    collect_at: datetime | None = None
+    probe_at: datetime | None = None
+    tracker: observe.Tracker = field(default_factory=observe.Tracker)
+    plan: dict | None = None
+    plan_for: datetime | None = None
+    scope: set[str] = field(default_factory=set)
+    scope_at: datetime | None = None
 
 
 def _sync_usage(sources: Sources, st: CycleState, now: datetime, errors: dict) -> None:
@@ -110,38 +121,114 @@ def _check_route(sources: Sources, flight_id: int, route, st: CycleState, now: d
     return verify.check_route(route, sources.fr24)
 
 
-def _wingbits_regions(settings, sources: Sources, st: CycleState, collected, now, errors) -> dict:
-    """Wingbits for the Brazilian regions that are due; adds the monitored aircraft to the
-    positions and compares every aircraft with OpenSky's snapshot (B12)."""
-    if sources.wingbits is None:
+def _refresh_scope(session, settings, st: CycleState, now) -> None:
+    """B13: cells where the airlines fly, rebuilt hourly and when the routes file changes."""
+    if st.plan is None or st.plan_for != st.book_loaded_at:
+        st.plan = footprint.planned(repo.route_rows(session), st.airports)
+        st.plan_for, st.scope_at = st.book_loaded_at, None
+    if st.scope_at is None or now - st.scope_at >= SCOPE_EVERY:
+        observed = repo.observed_per_day(session, (now - timedelta(days=7)).date())
+        cells = footprint.scope(st.plan, observed, settings.scope_min_routes,
+                                settings.scope_min_flights_per_day)  # fmt: skip
+        repo.save_scope(session, cells, now)
+        st.scope, st.scope_at = {c.cell for c in cells}, now
+
+
+def _wingbits_grid(session, settings, sources: Sources, st: CycleState, collected, now,
+                   errors) -> dict:  # fmt: skip
+    """B13 phases 2-3: collect the cells where Wingbits adds aircraft; test the cells due."""
+    if sources.wingbits is None or sources.opensky is None or collected.source != "opensky":
         return {}
-    regions = coverage.regions_from(settings.wingbits_regions)
+    if not st.scope:
+        return {}
+    scope_rows = repo.scope_cells(session)
+    statuses = repo.cell_statuses(session)
     bucket = sources.budget.buckets.get("wingbits")
-    stretch = coverage.pace(bucket.used, bucket.limit, now) if bucket else 1.0
-    todo = coverage.due(regions, st.wingbits_regions_at, now, stretch)
-    if not todo:
-        return {}
-    got = coverage.fetch_wingbits(sources.wingbits, todo)
-    if got.error:
-        errors["wingbits:regions"] = got.error
-    if got.requests:
-        for r in todo:
-            st.wingbits_regions_at[r.name] = now
-    if not got.states:
-        return {"regions": got.regions, "requests": got.requests, "stretch": round(stretch, 2)}
-    targets = settings.airlines
-    collected.states.extend(s for s in got.states if callsign_matches(s.callsign, targets))
+    stretch = plan.pace(bucket.used, bucket.limit, now) if bucket else 1.0
+    last24 = repo.cell_24h(session, st.scope, now - timedelta(hours=24))
+    opensky_by_cell: dict[str, list] = {}
+    for s in sources.opensky.last_states:
+        cell = cell_of(s.latitude, s.longitude)
+        if cell in st.scope:
+            opensky_by_cell.setdefault(cell, []).append(s)
+
+    asks = []
+    if plan.due(st.collect_at, plan.COLLECT_EVERY, now, stretch):
+        cells = plan.collect_cells(scope_rows, statuses)
+        st.collect_at = now
+        if cells:
+            asks.append(("collect", cells))
+    learning = plan.learning(scope_rows, statuses)
+    every = plan.PROBE_EVERY_WHILE_LEARNING if learning else plan.PROBE_EVERY
+    if plan.due(st.probe_at, every, now, stretch):
+        taken = set(asks[0][1]) if asks else set()
+        cells = plan.probe_cells(scope_rows, statuses, last24, now, exclude=taken)
+        st.probe_at = now
+        if cells:
+            asks.append(("probe", cells))
+
+    out = {"stretch": round(stretch, 2), "learning": learning, "requests": 0, "collect": 0,
+           "probe": 0, "status_changes": 0, "added_aircraft": 0}  # fmt: skip
+    for kind, cells in asks:
+        try:
+            batch = sources.wingbits.flights_batch([grid.query_box(c) for c in cells])
+        except SourceError as exc:
+            errors[f"wingbits:{kind}"] = str(exc)
+            continue
+        out["requests"] += 1
+        out[kind] = len(cells)
+        mine = [s for states in batch.values() for s in states
+                if callsign_matches(s.callsign, settings.airlines)]  # fmt: skip
+        known = {s.callsign for s in collected.states}
+        out["added_aircraft"] += len({s.callsign for s in mine} - known)
+        collected.states.extend(mine)
+        for cell in cells:
+            seen_24h = last24.get(cell, {}).get("opensky", 0)
+            result = status.classify(cell, opensky_by_cell.get(cell, []), batch.get(cell, []),
+                                     settings.airlines, seen_24h)  # fmt: skip
+            prev = statuses.get(cell)
+            before = (status.CellState(prev.status, prev.candidate, prev.streak, prev.tests)
+                      if prev else status.CellState())  # fmt: skip
+            new, next_at = status.apply(before, result, now)
+            out["status_changes"] += new.status != before.status
+            repo.save_cell_test(session, cell, new, next_at, result.as_dict(), now)
+    return out
+
+
+def _coverage_grid(session, settings, sources: Sources, st: CycleState, collected, now) -> dict:
+    """B13: record what each source saw in each cell, and the hole clues (no API call)."""
+    seen: dict[tuple[str, str], dict] = {}
+    for s in collected.states:  # monitored aircraft only, from every source
+        if not s.callsign:
+            continue
+        flags = seen.setdefault((cell_of(s.latitude, s.longitude), s.callsign),
+                                {"opensky": False, "wingbits": False, "low": False})  # fmt: skip
+        source = s.source.split("-")[0]
+        if source in ("opensky", "wingbits"):
+            flags[source] = True
+        flags["low"] = flags["low"] or observe.is_low(s)
+    repo.record_cell_flights(session, now.date(), seen)
+
     opensky = (
-        sources.opensky.last_states if collected.source == "opensky" and sources.opensky else []
+        sources.opensky.last_states if sources.opensky and collected.source == "opensky" else []
     )
-    by_region = coverage.compare(opensky, got.states, todo, targets) if opensky else {}
-    return {
-        "regions": got.regions,
-        "requests": got.requests,
-        "stretch": round(stretch, 2),
-        "wingbits_aircraft": len(got.states),
-        "by_region": by_region,
-    }
+    clues = []
+    if opensky:
+        counts = observe.opensky_counts(opensky, st.scope)
+        monitored = {
+            s.callsign: s for s in opensky if callsign_matches(s.callsign, settings.airlines)
+        }
+        clues = st.tracker.update(now, monitored)
+        for clue in clues:
+            c = counts.setdefault(clue.cell, {})
+            key = "found" if clue.kind == "found" else "lost_low" if clue.low else "lost"
+            c[key] = c.get(key, 0) + 1
+            if key == "lost_low":
+                c["lost"] = c.get("lost", 0) + 1
+        repo.add_cell_hours(session, now.replace(minute=0, second=0, microsecond=0), counts)
+    return {"scope_cells": len(st.scope), "cells_with_monitored": len({c for c, _ in seen}),
+            "lost": sum(c.kind == "lost" for c in clues),
+            "found": sum(c.kind == "found" for c in clues)}  # fmt: skip
 
 
 def _confirm(sources: Sources, flight_id: int, event, route, st: CycleState, now: datetime):
@@ -194,7 +281,10 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
 
     collected = positions.collect(settings.airlines, positions.default_fetchers(sources, settings))
     errors.update(collected.errors)
-    cover = _wingbits_regions(settings, sources, st, collected, now, errors)
+    with session_scope() as session:
+        _refresh_scope(session, settings, st, now)
+        cover = _wingbits_grid(session, settings, sources, st, collected, now, errors)
+        cover["grid"] = _coverage_grid(session, settings, sources, st, collected, now)
     latest: dict[str, AircraftState] = collected.by_callsign
 
     with session_scope() as session:
@@ -282,6 +372,7 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
 
         if st.last_prune is None or now - st.last_prune > timedelta(hours=24):
             removed = repo.prune_positions(session, now)
+            repo.prune_coverage(session, now)
             st.last_prune = now
             if removed:
                 logger.info("pruned %s old positions", removed)

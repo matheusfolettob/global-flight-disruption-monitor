@@ -64,11 +64,34 @@ The rule (B11): **no alert is opened on information from a weak source alone.**
 Every cycle stores its route checks (`cycles.route_checks`: checked, corrected, held), and the
 dashboard footer shows the last 24 hours.
 
+## Coverage scope (B13)
+
+```mermaid
+flowchart LR
+    R[Routes of the monitored airlines] --> P[Planned cells]
+    O[Monitored flights seen, 7 days] --> Q[Observed cells]
+    P --> S{At least 10 routes<br/>or 3 flights a day?}
+    Q --> S
+    S -- yes --> C[Cell in scope]
+    S -- no --> N[Ignored: nobody we monitor flies there]
+    C --> K[Every cycle, free: OpenSky aircraft high/low,<br/>monitored lost and found]
+    K --> T[Test cells with Wingbits, 80 per request]
+    T --> V{3 agreeing tests}
+    V --> V1[OpenSky covers: no Wingbits]
+    V --> V2[Wingbits adds: collected every 2 min]
+    V --> V3[Nobody sees: suspects go to FR24]
+```
+
+Tables: `cells` (scope, rebuilt hourly), `cell_flights` (monitored flight per cell, day and
+source), `cell_hours` (OpenSky counts and lost/found per cell and hour; kept 14 days).
+`cell_status` holds each cell's validated status, last test and next test (B14).
+`GET /api/scope?hours=24` returns it; the Coverage tab draws it on a world map.
+
 ## Steps
 
 | Step | Runs | Source | Produces |
 | --- | --- | --- | --- |
-| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and Wingbits by region in Brazil (B12) | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
+| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and Wingbits in the cells where tests show it adds (B14) | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
 | Identify the flight | once per flight | daily routes file, looked up locally (free); FR24 flight summary light (1 credit) when missing or implausible | flight record: callsign, airline, flight number, origin, planned destination, route source |
 | Detect | every new position | internal rules | nothing, or a suspect with estimated airport, confidence and evidence |
 | Check the route | suspects whose route came from the routes file | FR24 flight summary light (1 credit) | route verified, corrected (no alert) or held (no alert) |
@@ -89,7 +112,7 @@ dashboard footer shows the last 24 hours.
 | Source | Use | Monthly cost |
 | --- | --- | --- |
 | OpenSky | world snapshot every 2 min (2,880 of 4,000 daily credits) | free |
-| Wingbits | participant plan, 30,000 requests: ~26,000 for Brazil by region, the rest for suspects | free |
+| Wingbits | participant plan, 30,000 requests: ~26,000 for testing and collecting cells (B14), the rest for suspects | free |
 | Routes file | planned routes, downloaded once a day | free |
 | Flightradar24 Explorer | suspects and missing routes | US$ 9 |
 | AeroAPI Personal | suspects only, capped at US$ 4.50 | free tier |

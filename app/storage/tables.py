@@ -145,3 +145,56 @@ class CycleRow(Base):
     coverage: Mapped[dict | None] = mapped_column(JSON, default=dict)
     """Wingbits regions queried this cycle and, per region, OpenSky x Wingbits (B12)."""
     """Suspects whose route was checked with FR24, corrected, or held (B11)."""
+
+
+class CellRow(Base):
+    """A cell of the coverage grid where the monitored airlines fly (B13), rebuilt hourly."""
+
+    __tablename__ = "cells"
+    cell: Mapped[str] = mapped_column(String(12), primary_key=True)
+    planned_routes: Mapped[int] = mapped_column(Integer, default=0)
+    observed_per_day: Mapped[float] = mapped_column(Float, default=0)
+    airports: Mapped[str] = mapped_column(String(400), default="")
+    airlines: Mapped[str] = mapped_column(String(80), default="")
+    reason: Mapped[str] = mapped_column(String(12))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CellFlightRow(Base):
+    """A monitored flight seen in a cell on a day, and by which source (B13)."""
+
+    __tablename__ = "cell_flights"
+    cell: Mapped[str] = mapped_column(String(12), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    callsign: Mapped[str] = mapped_column(String(12), primary_key=True)
+    opensky: Mapped[bool] = mapped_column(Boolean, default=False)
+    wingbits: Mapped[bool] = mapped_column(Boolean, default=False)
+    low: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class CellHourRow(Base):
+    """Per cell and hour: what OpenSky saw (all airlines) and the free hole clues (B13)."""
+
+    __tablename__ = "cell_hours"
+    cell: Mapped[str] = mapped_column(String(12), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    opensky_all: Mapped[int] = mapped_column(Integer, default=0)
+    opensky_low: Mapped[int] = mapped_column(Integer, default=0)
+    lost: Mapped[int] = mapped_column(Integer, default=0)
+    lost_low: Mapped[int] = mapped_column(Integer, default=0)
+    found: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CellStatusRow(Base):
+    """Validated coverage status of a cell, from Wingbits tests (B13 phase 2)."""
+
+    __tablename__ = "cell_status"
+    cell: Mapped[str] = mapped_column(String(12), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), default="unknown")
+    candidate: Mapped[str | None] = mapped_column(String(16))
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    tests: Mapped[int] = mapped_column(Integer, default=0)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[dict | None] = mapped_column(JSON)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

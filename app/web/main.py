@@ -8,7 +8,7 @@ Endpoints
 - GET /api/events?status=   open (default) or recent alerts
 - GET /api/events/{id}      one alert: evidence, history, airports and track
 - GET /api/flights/{id}/track   recent live positions of one flight
-- GET /api/coverage?hours=1     OpenSky x Wingbits per region
+- GET /api/scope?hours=24       coverage grid: cells in scope and what each source saw
 - GET /health               the app and the database answer
 """
 
@@ -25,7 +25,15 @@ from app.flows.verify import VERIFIED_SOURCES
 from app.sources.factory import build_sources
 from app.storage import repo
 from app.storage.db import session_scope
-from app.storage.tables import AirportRow, CycleRow, EventRow, FlightRow, PositionRow
+from app.storage.tables import (
+    AirportRow,
+    CellFlightRow,
+    CellHourRow,
+    CycleRow,
+    EventRow,
+    FlightRow,
+    PositionRow,
+)
 
 STATIC = Path(__file__).parent / "static"
 LIVE_MINUTES = 10
@@ -256,40 +264,76 @@ def flight_track(flight_id: int, hours: int = 3):
         ]  # fmt: skip
 
 
-@app.get("/api/coverage")
-def coverage_by_region(hours: int = 1):
-    """OpenSky x Wingbits per region, averaged per query over the last ``hours`` (B12)."""
-    since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 168))
-    keys = ("only_opensky", "only_wingbits", "both", "monitored_only_opensky",
-            "monitored_only_wingbits", "monitored_both")  # fmt: skip
-    medians = ("median_distance_nm", "median_gap_s", "median_altitude_diff_ft")
-    acc: dict[str, dict] = {}
-    requests = 0
+def _cell_status(row) -> dict:
+    if row is None:
+        return {"status": "unknown", "candidate": None, "streak": 0, "tests": 0,
+                "last_test_at": None, "next_test_at": None, "last_result": None}  # fmt: skip
+    return {"status": row.status, "candidate": row.candidate, "streak": row.streak,
+            "tests": row.tests, "last_test_at": _iso(row.last_test_at),
+            "next_test_at": _iso(row.next_test_at), "last_result": row.last_result}  # fmt: skip
+
+
+@app.get("/api/scope")
+def coverage_scope(hours: int = 24):
+    """B13: cells where the monitored airlines fly, with what OpenSky and Wingbits saw there."""
+    from app.coverage import grid
+
+    now = datetime.now(UTC)
+    since = now - timedelta(hours=min(max(hours, 1), 336))
     with session_scope() as s:
-        for cov in s.scalars(select(CycleRow.coverage).where(CycleRow.started_at >= since)):
-            if not cov:
-                continue
-            requests += cov.get("requests", 0)
-            for region, st in (cov.get("by_region") or {}).items():
-                blank = {"queries": 0, "callsign_differs": 0, **{k: 0 for k in keys}}
-                a = acc.setdefault(region, {**blank, **{m: [] for m in medians}})
-                a["queries"] += 1
-                a["callsign_differs"] += st.get("callsign_differs", 0)
-                for k in keys:
-                    a[k] += st.get(k, 0)
-                for m in medians:
-                    if st.get(m) is not None:
-                        a[m].append(st[m])
-    order = ["Sul", "Sudeste", "Centro-Oeste", "Nordeste", "Norte"]
-    out = []
-    for region in sorted(acc, key=lambda r: order.index(r) if r in order else 99):
-        a, n = acc[region], acc[region]["queries"]
-        out.append({
-            "region": region, "queries": n, "callsign_differs": a["callsign_differs"],
-            **{k: round(a[k] / n, 1) for k in keys},
-            **{m: round(sum(a[m]) / len(a[m]), 2) if a[m] else None for m in medians},
-        })  # fmt: skip
-    return {"hours": hours, "wingbits_requests": requests, "regions": out}
+        cells = repo.scope_cells(s)
+        statuses = repo.cell_statuses(s)
+        names = {a.icao: a.iata or a.icao for a in s.scalars(select(AirportRow))}
+        hours_rows = s.execute(
+            select(CellHourRow.cell, func.sum(CellHourRow.opensky_all),
+                   func.sum(CellHourRow.opensky_low), func.sum(CellHourRow.lost),
+                   func.sum(CellHourRow.lost_low), func.sum(CellHourRow.found),
+                   func.count()).where(CellHourRow.hour >= since).group_by(CellHourRow.cell)
+        ).all()  # fmt: skip
+        by_hour = {r[0]: r[1:] for r in hours_rows}
+        flights: dict[str, dict] = {}
+        for r in s.scalars(select(CellFlightRow).where(CellFlightRow.day >= since.date())):
+            f = flights.setdefault(
+                r.cell, {"only_opensky": 0, "only_wingbits": 0, "both": 0, "low": 0}
+            )
+            f[
+                "both"
+                if r.opensky and r.wingbits
+                else "only_opensky"
+                if r.opensky
+                else "only_wingbits"
+            ] += 1
+            f["low"] += r.low
+        out = []
+        for c in cells:
+            lamin, lomin, lamax, lomax = grid.bounds(c.cell)
+            h = by_hour.get(c.cell, (0, 0, 0, 0, 0, 0))
+            n_hours = h[5] or 1
+            out.append({
+                "cell": c.cell, "bounds": [lamin, lomin, lamax, lomax], "reason": c.reason,
+                "planned_routes": c.planned_routes, "observed_per_day": c.observed_per_day,
+                "airports": [names.get(a, a) for a in c.airports.split(",") if a],
+                "airlines": [a for a in c.airlines.split(",") if a],
+                "opensky_per_snapshot": round((h[0] or 0) / (n_hours * 30), 1),
+                "opensky_low_per_snapshot": round((h[1] or 0) / (n_hours * 30), 1),
+                "lost": h[2] or 0, "lost_low": h[3] or 0, "found": h[4] or 0,
+                "monitored_flights": flights.get(c.cell, {"only_opensky": 0, "only_wingbits": 0,
+                                                          "both": 0, "low": 0}),
+                **_cell_status(statuses.get(c.cell)),
+            })  # fmt: skip
+        reasons, by_status = {}, {}
+        for c in out:
+            reasons[c["reason"]] = reasons.get(c["reason"], 0) + 1
+            by_status[c["status"]] = by_status.get(c["status"], 0) + 1
+        last = s.scalar(select(CycleRow).order_by(CycleRow.started_at.desc()).limit(1))
+        day_ago = now - timedelta(hours=24)
+        wb_requests = sum((cov or {}).get("requests", 0) for cov in s.scalars(
+            select(CycleRow.coverage).where(CycleRow.started_at >= day_ago)))  # fmt: skip
+        return {"hours": hours, "cells": len(cells), "by_reason": reasons,
+                "by_status": by_status, "wingbits_requests_24h": wb_requests,
+                "last_cycle": (last.coverage or {}) if last else {},
+                "updated_at": _iso(max((c.updated_at for c in cells), default=None)),
+                "scope": out}  # fmt: skip
 
 
 @app.get("/")

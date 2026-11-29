@@ -11,6 +11,10 @@ from app.sources.models import AircraftState, Airport, Route
 from app.sources.routebook import RouteBook, RouteRow
 from app.storage.tables import (
     AirportRow,
+    CellFlightRow,
+    CellHourRow,
+    CellRow,
+    CellStatusRow,
     EventRow,
     FlightRow,
     PositionRow,
@@ -362,3 +366,124 @@ def counts(session: Session) -> dict[str, int]:
         )
         or 0,
     }
+
+
+# --- coverage grid (B13) -----------------------------------------------------------------
+
+
+def route_rows(session: Session) -> list[tuple[str, str | None, str]]:
+    return list(
+        session.execute(
+            select(RouteRowTable.callsign, RouteRowTable.airline_icao, RouteRowTable.airport_codes)
+        ).all()
+    )
+
+
+def record_cell_flights(session: Session, day, seen: dict[tuple[str, str], dict]) -> None:
+    """``seen``: (cell, callsign) -> {"opensky": bool, "wingbits": bool, "low": bool}."""
+    if not seen:
+        return
+    cells = {c for c, _ in seen}
+    existing = {
+        (r.cell, r.callsign): r
+        for r in session.scalars(
+            select(CellFlightRow).where(CellFlightRow.day == day, CellFlightRow.cell.in_(cells))
+        )
+    }
+    for (cell, callsign), flags in seen.items():
+        row = existing.get((cell, callsign))
+        if row is None:
+            session.add(CellFlightRow(cell=cell, day=day, callsign=callsign, **flags))
+        else:
+            row.opensky = row.opensky or flags["opensky"]
+            row.wingbits = row.wingbits or flags["wingbits"]
+            row.low = row.low or flags["low"]
+    session.flush()
+
+
+def add_cell_hours(session: Session, hour: datetime, counts: dict[str, dict]) -> None:
+    """Adds ``counts`` (cell -> {opensky_all, opensky_low, lost, lost_low, found}) to the hour."""
+    if not counts:
+        return
+    existing = {
+        r.cell: r
+        for r in session.scalars(
+            select(CellHourRow).where(CellHourRow.hour == hour, CellHourRow.cell.in_(set(counts)))
+        )
+    }
+    keys = ("opensky_all", "opensky_low", "lost", "lost_low", "found")
+    for cell, c in counts.items():
+        row = existing.get(cell)
+        if row is None:
+            session.add(CellHourRow(cell=cell, hour=hour, **{k: c.get(k, 0) for k in keys}))
+        else:
+            for k in keys:
+                setattr(row, k, getattr(row, k) + c.get(k, 0))
+    session.flush()
+
+
+def observed_per_day(session: Session, since) -> dict[str, float]:
+    """Different monitored flights per cell per day, over the days with data since ``since``."""
+    days = session.scalar(
+        select(func.count(func.distinct(CellFlightRow.day))).where(CellFlightRow.day >= since)
+    )
+    if not days:
+        return {}
+    rows = session.execute(
+        select(CellFlightRow.cell, func.count())
+        .where(CellFlightRow.day >= since)
+        .group_by(CellFlightRow.cell)
+    ).all()
+    return {cell: n / days for cell, n in rows}
+
+
+def save_scope(session: Session, cells, now: datetime) -> None:
+    session.execute(delete(CellRow))
+    for c in cells:
+        session.add(
+            CellRow(cell=c.cell, planned_routes=c.planned_routes,
+                    observed_per_day=c.observed_per_day, airports=",".join(c.airports)[:400],
+                    airlines=",".join(c.airlines)[:80], reason=c.reason, updated_at=now)
+        )  # fmt: skip
+    session.flush()
+
+
+def scope_cells(session: Session) -> list[CellRow]:
+    return list(session.scalars(select(CellRow)))
+
+
+def prune_coverage(session: Session, now: datetime, keep_days: int = 14) -> None:
+    cutoff = now - timedelta(days=keep_days)
+    session.execute(delete(CellFlightRow).where(CellFlightRow.day < cutoff.date()))
+    session.execute(delete(CellHourRow).where(CellHourRow.hour < cutoff))
+
+
+def cell_24h(session: Session, cells: set[str], since: datetime) -> dict[str, dict]:
+    """OpenSky aircraft and hole clues per cell since ``since`` (sums over the hours)."""
+    if not cells:
+        return {}
+    rows = session.execute(
+        select(CellHourRow.cell, func.sum(CellHourRow.opensky_all), func.sum(CellHourRow.lost),
+               func.sum(CellHourRow.lost_low))
+        .where(CellHourRow.hour >= since, CellHourRow.cell.in_(cells))
+        .group_by(CellHourRow.cell)
+    ).all()  # fmt: skip
+    return {c: {"opensky": a or 0, "lost": b or 0, "lost_low": d or 0} for c, a, b, d in rows}
+
+
+def cell_statuses(session: Session) -> dict[str, CellStatusRow]:
+    return {r.cell: r for r in session.scalars(select(CellStatusRow))}
+
+
+def save_cell_test(session: Session, cell: str, state, next_at: datetime, result: dict,
+                   now: datetime) -> None:  # fmt: skip
+    row = session.get(CellStatusRow, cell)
+    if row is None:
+        row = CellStatusRow(cell=cell, status="unknown", streak=0, tests=0)
+        session.add(row)
+    if row.status != state.status:
+        row.changed_at = now
+    row.status, row.candidate = state.status, state.candidate
+    row.streak, row.tests = state.streak, state.tests
+    row.last_test_at, row.next_test_at, row.last_result = now, next_at, result
+    session.flush()
