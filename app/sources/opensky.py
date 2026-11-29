@@ -82,6 +82,8 @@ class OpenSkyClient:
     ):
         self._id, self._secret = client_id, client_secret
         self.budget = budget
+        self.last_states: list[AircraftState] = []
+        """Every aircraft of the last snapshot, before the airline filter (for the comparison)."""
         self.clock = clock
         self._api = JsonHttp(
             SOURCE,
@@ -133,7 +135,8 @@ class OpenSkyClient:
             if bucket is not None:
                 self.budget.sync(SOURCE, bucket.limit - self.remaining)
         vectors = (body or {}).get("states") or []
-        return [st for st in (state_from_vector(v) for v in vectors) if st is not None]
+        self.last_states = [st for st in (state_from_vector(v) for v in vectors) if st is not None]
+        return self.last_states
 
     def airline_states(self, airlines: list[str], bbox: BBox | None = None) -> list[AircraftState]:
         return [s for s in self.states(bbox) if callsign_matches(s.callsign, airlines)]

@@ -53,7 +53,7 @@ The rule (B11): **no alert is opened on information from a weak source alone.**
 
 | Information | Source | Strength | Checked by |
 | --- | --- | --- | --- |
-| Position, altitude, speed, heading, squawk | OpenSky (the aircraft's own ADS-B signal) | strong | — |
+| Position, altitude, speed, heading, squawk | OpenSky (world) and Wingbits (Brazil, by region), the newest of the two per aircraft | strong where received; coverage differs by region (Coverage tab) | the two compared every cycle (B12) |
 | Origin and planned destination, normal flights | routes file (VRS standing data, matched on callsign) | **weak**: Vueling reuses callsigns; 3 of 3 wrong on 2026-11-29 | shown as "unverified" on the map |
 | Origin and planned destination, suspects | Flightradar24 flight summary (the airline's flight data) | strong | route check before any alert |
 | Estimated alternate | our trajectory rule | medium: only as good as the planned destination | needs a checked route |
@@ -68,7 +68,7 @@ dashboard footer shows the last 24 hours.
 
 | Step | Runs | Source | Produces |
 | --- | --- | --- | --- |
-| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and/or Wingbits | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
+| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and Wingbits by region in Brazil (B12) | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
 | Identify the flight | once per flight | daily routes file, looked up locally (free); FR24 flight summary light (1 credit) when missing or implausible | flight record: callsign, airline, flight number, origin, planned destination, route source |
 | Detect | every new position | internal rules | nothing, or a suspect with estimated airport, confidence and evidence |
 | Check the route | suspects whose route came from the routes file | FR24 flight summary light (1 credit) | route verified, corrected (no alert) or held (no alert) |
@@ -89,7 +89,7 @@ dashboard footer shows the last 24 hours.
 | Source | Use | Monthly cost |
 | --- | --- | --- |
 | OpenSky | world snapshot every 2 min (2,880 of 4,000 daily credits) | free |
-| Wingbits | participant plan, 30,000 requests | free |
+| Wingbits | participant plan, 30,000 requests: ~26,000 for Brazil by region, the rest for suspects | free |
 | Routes file | planned routes, downloaded once a day | free |
 | Flightradar24 Explorer | suspects and missing routes | US$ 9 |
 | AeroAPI Personal | suspects only, capped at US$ 4.50 | free tier |

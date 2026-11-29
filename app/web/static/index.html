@@ -30,6 +30,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" id="tab-live" aria-selected="true">Live</button>
         <button role="tab" id="tab-hist" aria-selected="false">History</button>
+        <button role="tab" id="tab-cov" aria-selected="false">Coverage</button>
       </div>
     </div>
   </header>
@@ -57,6 +58,13 @@
   <main class="main" id="view-hist" hidden style="grid-template-columns:minmax(0,1fr)">
     <section class="panel hist"><div class="ch"><h2>Alerts · last 7 days</h2><span id="hcount"></span></div>
       <div class="scroll"><table class="ht"><thead><tr><th>Opened</th><th>Flight</th><th>Route</th><th>To</th><th>State</th><th>Basis</th><th>Closed</th></tr></thead><tbody id="hbody"></tbody></table></div>
+    </section>
+  </main>
+
+  <main class="main" id="view-cov" hidden style="grid-template-columns:minmax(0,1fr)">
+    <section class="panel hist"><div class="ch"><h2>OpenSky x Wingbits by region</h2>
+      <span><select id="covh" aria-label="Period"><option value="1">last hour</option><option value="6">last 6 h</option><option value="24">last 24 h</option></select></span></div>
+      <div class="scroll" id="covbody"></div>
     </section>
   </main>
 

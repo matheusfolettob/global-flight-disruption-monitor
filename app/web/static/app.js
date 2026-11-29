@@ -415,15 +415,45 @@ $("hbody").addEventListener("click", (e) => {
 });
 function showTab(t) {
   S.tab = t;
-  $("view-live").hidden = t !== "live";
-  $("view-hist").hidden = t !== "hist";
-  $("tab-live").setAttribute("aria-selected", t === "live");
-  $("tab-hist").setAttribute("aria-selected", t === "hist");
+  for (const v of ["live", "hist", "cov"]) {
+    $("view-" + v).hidden = t !== v;
+    $("tab-" + v).setAttribute("aria-selected", t === v);
+  }
   if (t === "hist") loadHistory().catch(() => {});
+  else if (t === "cov") loadCoverage().catch(() => {});
   else { layoutMap(); fit(false); }
 }
 $("tab-live").onclick = () => showTab("live");
 $("tab-hist").onclick = () => showTab("hist");
+$("tab-cov").onclick = () => showTab("cov");
+$("covh").onchange = () => loadCoverage().catch(() => {});
+
+// ---------------------------------------------------------------- coverage tab (B12)
+function covBar(os, both, wb) {
+  const t = os + both + wb || 1;
+  const seg = (cls, v, title) => (v ? `<span class="${cls}" style="width:${(v / t) * 100}%" title="${title}: ${v}">${v >= t * 0.08 ? v : ""}</span>` : "");
+  return `<div class="bar">${seg("os", os, "Only OpenSky")}${seg("bo", both, "Both")}${seg("wb", wb, "Only Wingbits")}</div>`;
+}
+async function loadCoverage() {
+  const c = await api(`/api/coverage?hours=${$("covh").value}`);
+  if (!c.regions.length) {
+    $("covbody").innerHTML = `<div class="empty">No comparison yet. It appears after the first cycle with Wingbits by region.</div>`;
+    return;
+  }
+  const f = (v, unit) => (v == null ? "—" : `${v}${unit}`);
+  $("covbody").innerHTML = `<div class="cov-leg"><span><i style="background:#FF8A5C"></i>Only OpenSky</span><span><i style="background:#74A9FF"></i>Both</span><span><i style="background:#3ECF8E"></i>Only Wingbits</span><span>Average aircraft per query · ${c.wingbits_requests} Wingbits requests in the period</span></div>
+  <div class="cov">${c.regions.map((r) => `<div class="cr">
+    <h3>${esc(r.region)}<small>${r.queries} queries</small></h3>
+    <div class="bars">
+      <div class="bl">Monitored airlines</div>${covBar(r.monitored_only_opensky, r.monitored_both, r.monitored_only_wingbits)}
+      <div class="bl">All aircraft</div>${covBar(r.only_opensky, r.both, r.only_wingbits)}
+    </div>
+    <div class="agree">When both see it:
+      <span>position <b>${f(r.median_distance_nm, " nm")}</b> apart</span>
+      <span>time <b>${f(r.median_gap_s, " s")}</b> apart · altitude <b>${f(r.median_altitude_diff_ft, " ft")}</b></span>
+      <span>callsign different: <b>${r.callsign_differs}</b></span>
+    </div></div>`).join("")}</div>`;
+}
 
 // ---------------------------------------------------------------- data and routing
 async function loadDetail(id, refit) {
@@ -461,6 +491,7 @@ async function refresh() {
   drawOverlay();
   if (!S.fitted && S.live.length) { fit(false); S.fitted = true; }
   if (S.tab === "hist") loadHistory().catch(() => {});
+  if (S.tab === "cov") loadCoverage().catch(() => {});
 }
 
 (async function start() {

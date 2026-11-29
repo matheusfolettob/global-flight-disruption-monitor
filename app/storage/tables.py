@@ -142,4 +142,6 @@ class CycleRow(Base):
     events_changed: Mapped[int] = mapped_column(Integer, default=0)
     errors: Mapped[dict] = mapped_column(JSON, default=dict)
     route_checks: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    coverage: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    """Wingbits regions queried this cycle and, per region, OpenSky x Wingbits (B12)."""
     """Suspects whose route was checked with FR24, corrected, or held (B11)."""

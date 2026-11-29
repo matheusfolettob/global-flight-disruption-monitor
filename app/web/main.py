@@ -8,6 +8,7 @@ Endpoints
 - GET /api/events?status=   open (default) or recent alerts
 - GET /api/events/{id}      one alert: evidence, history, airports and track
 - GET /api/flights/{id}/track   recent live positions of one flight
+- GET /api/coverage?hours=1     OpenSky x Wingbits per region
 - GET /health               the app and the database answer
 """
 
@@ -253,6 +254,42 @@ def flight_track(flight_id: int, hours: int = 3):
              "alt": p.altitude_ft, "on_ground": p.on_ground}
             for p in repo.recent_track(s, flight, since)
         ]  # fmt: skip
+
+
+@app.get("/api/coverage")
+def coverage_by_region(hours: int = 1):
+    """OpenSky x Wingbits per region, averaged per query over the last ``hours`` (B12)."""
+    since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 168))
+    keys = ("only_opensky", "only_wingbits", "both", "monitored_only_opensky",
+            "monitored_only_wingbits", "monitored_both")  # fmt: skip
+    medians = ("median_distance_nm", "median_gap_s", "median_altitude_diff_ft")
+    acc: dict[str, dict] = {}
+    requests = 0
+    with session_scope() as s:
+        for cov in s.scalars(select(CycleRow.coverage).where(CycleRow.started_at >= since)):
+            if not cov:
+                continue
+            requests += cov.get("requests", 0)
+            for region, st in (cov.get("by_region") or {}).items():
+                blank = {"queries": 0, "callsign_differs": 0, **{k: 0 for k in keys}}
+                a = acc.setdefault(region, {**blank, **{m: [] for m in medians}})
+                a["queries"] += 1
+                a["callsign_differs"] += st.get("callsign_differs", 0)
+                for k in keys:
+                    a[k] += st.get(k, 0)
+                for m in medians:
+                    if st.get(m) is not None:
+                        a[m].append(st[m])
+    order = ["Sul", "Sudeste", "Centro-Oeste", "Nordeste", "Norte"]
+    out = []
+    for region in sorted(acc, key=lambda r: order.index(r) if r in order else 99):
+        a, n = acc[region], acc[region]["queries"]
+        out.append({
+            "region": region, "queries": n, "callsign_differs": a["callsign_differs"],
+            **{k: round(a[k] / n, 1) for k in keys},
+            **{m: round(sum(a[m]) / len(a[m]), 2) if a[m] else None for m in medians},
+        })  # fmt: skip
+    return {"hours": hours, "wingbits_requests": requests, "regions": out}
 
 
 @app.get("/")
