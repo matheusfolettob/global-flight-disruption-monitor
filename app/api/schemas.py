@@ -149,3 +149,33 @@ class CollectionMethodChange(BaseModel):
     method: str
     interval_minutes: int | None = None
     """Optional: new cycle interval for this method (1 to 120 min)."""
+
+
+class AirlineItem(BaseModel):
+    icao: str
+    """ICAO code, used to search FR24 (VLG)."""
+    iata: str | None
+    """IATA code, what the screen shows (VY); None for an airline outside the catalog."""
+    name: str
+    enabled: bool
+    last_fetched_at: datetime | None
+    """When it was last searched (Flightradar24 only)."""
+    flights_in_air: int | None
+    """Flights in the air in that search."""
+    credits_per_hour: int | None
+    """Estimated FR24 credits per hour for this airline with the active method and interval."""
+
+
+class CatalogAirline(BaseModel):
+    icao: str
+    iata: str
+    name: str
+
+
+class AirlineAdd(BaseModel):
+    code: str
+    """IATA (from the catalog) or ICAO code."""
+
+
+class AirlineUpdate(BaseModel):
+    enabled: bool

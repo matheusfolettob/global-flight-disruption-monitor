@@ -16,8 +16,12 @@ from sqlalchemy.orm import Session
 from app import __version__
 from app.api.credits import fr24_credits_24h, fr24_credits_month, fr24_credits_note
 from app.api.schemas import (
+    AirlineAdd,
+    AirlineItem,
+    AirlineUpdate,
     AlertDetail,
     AlertItem,
+    CatalogAirline,
     CollectionMethodChange,
     CollectionMethodOption,
     CollectionMethodState,
@@ -49,7 +53,11 @@ def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
     active_method = runtime.active_method(session, settings)
-    result = queries.summary(session, runtime.same_data_methods(active_method))
+    result = queries.summary(
+        session,
+        runtime.same_data_methods(active_method),
+        runtime.enabled_airlines(session, settings),
+    )
     # FR24 meter in every method: the number when there is one, else the reason.
     result.fr24_credits_24h = fr24_credits_24h(settings, session)
     result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
@@ -189,12 +197,17 @@ def list_alerts(
     Active alerts default to the active method's kind of data (simulated or real, never mixed);
     ``method=all`` shows every one.
     """
+    settings = get_settings()
     methods = None
+    # Airlines turned off in the dashboard are hidden (``method=all`` shows everything).
+    airlines = None if method == "all" else runtime.enabled_airlines(session, settings)
     if method == "all":
         method = None
     elif method is None and status == AlertStatus.ACTIVE:
-        methods = runtime.same_data_methods(runtime.active_method(session, get_settings()))
-    return queries.list_alerts(session, status, airline, date_from, date_to, limit, method, methods)
+        methods = runtime.same_data_methods(runtime.active_method(session, settings))
+    return queries.list_alerts(
+        session, status, airline, date_from, date_to, limit, method, methods, airlines
+    )
 
 
 @app.get("/alerts/{alert_id}")
@@ -220,14 +233,107 @@ def live_flights(
     """
     if method == "all":
         return queries.live_flights(session, max_age_minutes)
-    method = method or runtime.active_method(session, get_settings())
-    return queries.live_flights(session, max_age_minutes, runtime.position_providers(method))
+    settings = get_settings()
+    method = method or runtime.active_method(session, settings)
+    return queries.live_flights(
+        session,
+        max_age_minutes,
+        runtime.position_providers(method),
+        runtime.enabled_airlines(session, settings),
+    )
 
 
 @app.get("/flights/{flight_id}/track")
 def flight_track(flight_id: uuid.UUID, session: SessionDep) -> list[PositionOut]:
     """All stored positions of a flight, oldest first (path of a flight without an alert)."""
     return queries.flight_track(session, flight_id)
+
+
+# --- Airlines monitored ----------------------------------------------------------------
+
+
+def _airline_items(session: Session) -> list[AirlineItem]:
+    settings = get_settings()
+    method = runtime.active_method(session, settings)
+    every = runtime.interval_minutes(session, settings, method)
+    status = runtime.airline_status(session)
+    out = []
+    for a in runtime.get_airlines(session, settings):
+        st = status.get(a["icao"]) or {}
+        flights = st.get("flights")
+        per_hour = None
+        if flights is not None and method == runtime.FR24:
+            per_hour = flights * runtime.FR24_FULL_CREDITS_PER_FLIGHT * 60 // every
+        elif method == runtime.SIMULATOR:
+            per_hour = 0
+        out.append(
+            AirlineItem(
+                **a,
+                last_fetched_at=st.get("searched_at"),
+                flights_in_air=flights,
+                credits_per_hour=per_hour,
+            )
+        )
+    return out
+
+
+def _airline(session: Session, icao: str) -> AirlineItem:
+    for item in _airline_items(session):
+        if item.icao == icao.upper():
+            return item
+    raise HTTPException(status_code=404, detail=f"airline {icao.upper()} is not in the list")
+
+
+@app.get("/airlines")
+def list_airlines(session: SessionDep) -> list[AirlineItem]:
+    """Airlines monitored, with on/off, the last search and the estimated cost per hour."""
+    return _airline_items(session)
+
+
+@app.get("/airlines/catalog")
+def airline_catalog() -> list[CatalogAirline]:
+    """Known airlines to suggest; any other 3-letter ICAO code can be added too."""
+    return [
+        CatalogAirline(icao=icao, iata=iata, name=name)
+        for icao, (iata, name) in sorted(runtime.CATALOG.items(), key=lambda x: x[1][1])
+    ]
+
+
+@app.post("/airlines", status_code=201)
+def add_airline(change: AirlineAdd, session: SessionDep) -> AirlineItem:
+    """Add an airline by IATA (catalog) or ICAO code; it is searched within a minute."""
+    icao = runtime.resolve_airline(change.code)
+    if icao is None:
+        raise HTTPException(status_code=400, detail=f"unknown airline code '{change.code}'")
+    items = runtime.get_airlines(session, get_settings())
+    if any(i["icao"] == icao for i in items):
+        raise HTTPException(status_code=409, detail=f"airline {icao} is already in the list")
+    runtime.save_airlines(session, [*items, {"icao": icao, "enabled": True}])
+    session.commit()
+    return _airline(session, icao)
+
+
+@app.patch("/airlines/{icao}")
+def update_airline(icao: str, change: AirlineUpdate, session: SessionDep) -> AirlineItem:
+    """Turn an airline on or off: off hides it from the search, the map and the alerts."""
+    items = runtime.get_airlines(session, get_settings())
+    if not any(i["icao"] == icao.upper() for i in items):
+        raise HTTPException(status_code=404, detail=f"airline {icao.upper()} is not in the list")
+    for i in items:
+        if i["icao"] == icao.upper():
+            i["enabled"] = change.enabled
+    runtime.save_airlines(session, items)
+    session.commit()
+    return _airline(session, icao)
+
+
+@app.delete("/airlines/{icao}", status_code=204)
+def delete_airline(icao: str, session: SessionDep) -> None:
+    items = runtime.get_airlines(session, get_settings())
+    if not any(i["icao"] == icao.upper() for i in items):
+        raise HTTPException(status_code=404, detail=f"airline {icao.upper()} is not in the list")
+    runtime.save_airlines(session, [i for i in items if i["icao"] != icao.upper()])
+    session.commit()
 
 
 # Must come last: the dashboard answers every path the API routes above don't.

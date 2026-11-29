@@ -72,6 +72,16 @@ def _resume_fr24(provider: FlightDataProvider, session, now: datetime) -> None:
     logger.info("FR24 resumed from %s; %s flights still flying", window_end, len(flying))
 
 
+def _save_airline_status(
+    provider: FlightDataProvider, session, searched: list[str], now: datetime
+) -> None:
+    """Remember when each airline was searched and how many flights it had in the air."""
+    if not hasattr(provider, "last_counts") or getattr(provider, "collection", "") != "positions":
+        return
+    runtime.save_airline_status(session, searched, provider.last_counts, now)
+    session.commit()
+
+
 def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> None:
     if getattr(provider, "reported_fresh", False) and provider.last_reported is not None:
         runtime.save_fr24_usage(session, "24h", provider.last_reported, now)
@@ -116,8 +126,11 @@ class Worker:
         try:
             method = runtime.active_method(session, self.settings)
             interval = runtime.interval_minutes(session, self.settings, method)
+            airlines = runtime.enabled_airlines(session, self.settings)
             if not self.due(method, now, interval):
-                return self.fast_tick(session, method, now)
+                return self.extra_tick(session, method, now, interval, airlines) or self.fast_tick(
+                    session, method, now
+                )
             if method != self.last_method:
                 logger.info("Collection method: %s", method)
             self.last_method, self.last_cycle_at = method, now
@@ -125,6 +138,8 @@ class Worker:
             if hasattr(provider, "interval"):
                 provider.interval = timedelta(minutes=interval)
             apply_method(provider, method, session)
+            if hasattr(provider, "airlines"):
+                provider.airlines = airlines
             _seed_fr24_usage(provider, session, now)
             _resume_fr24(provider, session, now)
             result = run_cycle(
@@ -138,6 +153,7 @@ class Worker:
                 ),
             )
             _save_fr24_usage(provider, session, now)
+            _save_airline_status(provider, session, airlines, now)
             return result
         except Exception:
             session.rollback()
@@ -145,6 +161,47 @@ class Worker:
             return None
         finally:
             session.close()
+
+    def extra_tick(
+        self, session, method: str, now: datetime, interval: int, airlines: list[str]
+    ) -> CycleResult | None:
+        """An airline just turned on and not searched within the interval: search it now,
+        alone, instead of waiting for the next full cycle ("Flightradar24 only")."""
+        if method != runtime.FR24 or not airlines:
+            return None
+        provider = self.providers.get("flightradar24")
+        if provider is None or not hasattr(provider, "extra_airlines"):
+            return None
+        status = runtime.airline_status(session)
+        stale = []
+        for icao in airlines:
+            searched = (status.get(icao) or {}).get("searched_at")
+            if not searched or now - datetime.fromisoformat(searched) >= timedelta(
+                minutes=interval
+            ):
+                stale.append(icao)
+        if not stale:
+            return None
+        logger.info("Extra search for airlines without recent data: %s", ",".join(stale))
+        provider.airlines = airlines
+        provider.extra_airlines = stale
+        try:
+            result = run_cycle(
+                session,
+                provider,
+                now,
+                CycleSettings(
+                    post_landing_window_minutes=self.settings.post_landing_window_minutes,
+                    stale_event_timeout_minutes=self.settings.stale_event_timeout_minutes,
+                    collection_method=method,
+                    run_label=f"{method}-extra",
+                ),
+            )
+        finally:
+            provider.extra_airlines = []
+        _save_fr24_usage(provider, session, now)
+        _save_airline_status(provider, session, stale, now)
+        return result
 
     def fast_tick(self, session, method: str, now: datetime) -> CycleResult | None:
         """Between full cycles, follow flights with an open event every FR24_FAST_INTERVAL."""
@@ -197,7 +254,7 @@ def run_opensky_once(provider: FlightDataProvider, client, now: datetime | None 
             session,
             client,
             getattr(provider, "callsigns", {}),
-            [a.strip().upper() for a in settings.monitored_airlines.split(",") if a.strip()],
+            runtime.enabled_airlines(session, settings),
             bbox,
             settings.opensky_credit_reserve,
             now,

@@ -242,3 +242,32 @@ def test_credit_meter_keeps_the_last_known_number_when_fr24_refuses(client, monk
     credits._errors.clear()
     session.commit()
     sessions.close()
+
+
+def test_airlines_can_be_added_turned_off_and_removed(client, monkeypatch):
+    import app.api.main as api
+    from app.core.config import Settings
+
+    monkeypatch.setattr(api, "get_settings", lambda: Settings(_env_file=None))
+    assert [a["icao"] for a in client.get("/airlines").json()] == ["VLG"]
+    assert client.get("/airlines").json()[0]["iata"] == "VY"
+    assert any(c["iata"] == "IB" for c in client.get("/airlines/catalog").json())
+
+    added = client.post("/airlines", json={"code": "IB"})
+    assert added.status_code == 201 and added.json()["icao"] == "IBE"
+    assert client.post("/airlines", json={"code": "IBE"}).status_code == 409
+    assert client.post("/airlines", json={"code": "??"}).status_code == 400
+
+    # Turning Vueling off hides its flights and alerts (the simulator flies Vueling).
+    assert client.get("/flights/live").json()
+    off = client.patch("/airlines/VLG", json={"enabled": False})
+    assert off.status_code == 200 and off.json()["enabled"] is False
+    assert client.get("/flights/live").json() == []
+    assert client.get("/alerts").json() == []
+    assert client.get("/summary").json()["active_alerts"] == 0
+    assert client.get("/alerts?method=all").json()
+
+    assert client.delete("/airlines/IBE").status_code == 204
+    assert client.delete("/airlines/IBE").status_code == 404
+    client.patch("/airlines/VLG", json={"enabled": True})
+    assert client.get("/flights/live").json()

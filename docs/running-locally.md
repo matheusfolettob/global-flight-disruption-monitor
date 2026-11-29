@@ -130,6 +130,14 @@ To make the hybrid method available (one time):
 
 Until then the dashboard shows the hybrid option as unavailable.
 
+### Airlines
+
+The dashboard lists the airlines monitored: add one by IATA (IB) or ICAO (IBE) code, turn it
+on or off, or remove it. An airline turned off leaves the search, the map and the alerts.
+With "Flightradar24 only", an airline just turned on that was not searched in the last
+cycle interval gets an extra search of its own within a minute; the others wait for the next
+cycle. `MONITORED_AIRLINES` in `.env` is only the starting list.
+
 ### One day of real operation (test)
 
 To look for real diversions in a past day (last 30 days) without storing anything:

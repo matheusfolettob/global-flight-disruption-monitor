@@ -54,3 +54,43 @@ def test_follow_up_every_minute_only_for_flights_in_possible_or_confirmed(monkey
     assert provider.fast_ids == set()
     assert worker.fast_tick(None, "fr24", NOW + timedelta(seconds=20)) is None  # not a minute yet
     assert worker.fast_tick(None, "hybrid", NOW + timedelta(minutes=2)) is None
+
+
+def test_airline_turned_on_gets_an_extra_search_only_if_not_searched_recently(monkeypatch):
+    import app.ingestion.worker as w
+    from app.repositories import runtime
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+
+    class Fake:
+        code = "flightradar24"
+        collection = "positions"
+        extra_airlines: list = []
+        airlines: list = []
+        last_counts = {"IBE": 4}
+
+    worker.providers["flightradar24"] = Fake()
+    recent = {"VLG": {"searched_at": (NOW - timedelta(minutes=5)).isoformat(), "flights": 1}}
+    monkeypatch.setattr(runtime, "airline_status", lambda session: recent)
+    saved = {}
+    monkeypatch.setattr(
+        runtime, "save_airline_status", lambda s, searched, counts, at: saved.update(dict(
+            searched=searched))
+    )  # fmt: skip
+    seen = {}
+
+    def fake_cycle(session, prov, now, settings):
+        seen["extra"] = list(prov.extra_airlines)
+        seen["label"] = settings.run_label
+        return "ran"
+
+    class Session:
+        def commit(self):
+            pass
+
+    monkeypatch.setattr(w, "run_cycle", fake_cycle)
+    monkeypatch.setattr(w, "_save_fr24_usage", lambda *a: None)
+    assert worker.extra_tick(Session(), "fr24", NOW, 15, ["VLG", "IBE"]) == "ran"
+    assert seen == {"extra": ["IBE"], "label": "fr24-extra"}  # VLG was searched 5 min ago
+    assert saved == {"searched": ["IBE"]}
+    assert worker.extra_tick(Session(), "hybrid", NOW, 15, ["VLG", "IBE"]) is None
