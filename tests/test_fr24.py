@@ -76,7 +76,9 @@ def recorded(calls):
         if path.endswith("/live/flight-positions/full"):
             return httpx.Response(200, json={"data": LIVE})
         if path.endswith("/live/flight-positions/light"):
-            wanted = request.url.params["callsigns"].split(",")
+            wanted = request.url.params.get("callsigns", "").split(",")
+            if "operating_as" in request.url.params:  # full search, light detail
+                wanted = [r["callsign"] for r in LIVE]
             rows = [
                 {k: r[k] for k in ("fr24_id", "callsign", "lat", "lon", "track", "alt",
                                     "gspeed", "vspeed", "timestamp")}
@@ -117,6 +119,23 @@ def test_one_live_positions_call_per_airline_within_the_rate_limit():
     assert len(waits) == 1 and waits[0] > 59  # call 11 waits for the minute to pass
     # FR24 returns 20 flights when no limit is sent: the limit always goes.
     assert all(c.url.params["limit"] == "30000" for c in calls)
+
+
+def test_light_positions_cost_6_and_take_origin_and_destination_from_the_summary():
+    """Positions light (6 credits per flight) carry no airline, origin or destination: the
+    airline asked for tags the row and the flight summary light fills the rest."""
+    calls = []
+    provider = Flightradar24Provider(
+        make_client(recorded(calls)), ["VLG"], collection="positions", positions_detail="light"
+    )
+    (s,) = provider.fetch_snapshots(NOW)
+    (live,) = [c for c in calls if "/live/flight-positions/" in c.url.path]
+    assert live.url.path.endswith("/light") and live.url.params["operating_as"] == "VLG"
+    assert (s.key.airline_code, s.key.origin_icao) == ("VLG", "LEMD")
+    assert s.planned_destination_icao == "LEBL"
+    assert s.position.altitude_ft == 21000
+    assert provider.last_counts["VLG"] == 1
+    assert provider.client.total_spent == 6 + 1  # positions light + one summary light
 
 
 def test_path_headers_and_airline_filter():

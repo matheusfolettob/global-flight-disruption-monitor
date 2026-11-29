@@ -95,8 +95,10 @@ class Flightradar24Provider(FlightDataProvider):
         interval_minutes: int = 15,
         follow: str = "all",
         fetch_tracks: bool = True,
+        positions_detail: str = "full",
     ):
         self.client = client
+        self.positions_detail = positions_detail
         self.airlines = [a.strip().upper() for a in airlines if a.strip()]
         self.collection = collection
         self.daily_credit_cap = daily_credit_cap
@@ -244,7 +246,7 @@ class Flightradar24Provider(FlightDataProvider):
         with an open event (``watch``), to catch FR24's reported destination.
         """
         airlines = airlines or self.airlines
-        rows = self.client.live_positions(airlines)
+        rows = self.client.live_positions(airlines, self.positions_detail)
         live = {r["fr24_id"]: r for r in rows if r.get("fr24_id")}
         counts = dict.fromkeys(airlines, 0)
         for fid, row in live.items():
