@@ -97,6 +97,7 @@ button { font: inherit; color: inherit; }
 .popup .x { position: absolute; right: 6px; top: 4px; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 16px; }
 .popup .vr { color: var(--muted); font-size: 11px; }
 .sq { color: var(--confirmed); }
+.unv { color: var(--possible); }
 .nolive { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 340px; text-align: center; display: grid; gap: 6px; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line-2); border-radius: 12px; padding: 16px 18px; font-size: 13px; color: var(--muted); z-index: 2; pointer-events: none; }
 .nolive b { color: var(--fg); font-size: 14px; }
 

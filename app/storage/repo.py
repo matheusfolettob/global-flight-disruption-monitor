@@ -88,6 +88,18 @@ def upsert_flight(session: Session, state: AircraftState, route: Route | None) -
     return row
 
 
+def set_route(session: Session, row: FlightRow, route: Route) -> None:
+    """Replace the flight's route (after a check with a provider)."""
+    row.airline_icao = route.airline_icao or row.airline_icao
+    row.flight_number = route.flight_number or row.flight_number
+    row.origin_icao = route.origin.icao
+    row.destination_icao = route.destination.icao
+    row.route_source = route.source
+    row.route_plausible = route.plausible
+    row.fr24_id = route.fr24_id or row.fr24_id
+    session.flush()
+
+
 def route_of(row: FlightRow) -> Route | None:
     if not row.origin_icao or not row.destination_icao:
         return None

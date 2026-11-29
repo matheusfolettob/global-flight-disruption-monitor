@@ -15,14 +15,18 @@ that are already suspected of a diversion.
 flowchart TD
     subgraph S[External sources]
         OS[OpenSky + Wingbits<br/>positions, free]
-        RT[Routes<br/>daily routes file, FR24 if missing]
+        RT[Routes file VRS<br/>community data, a hint only]
         CF[FR24 + AeroAPI + Wingbits path<br/>suspects only]
     end
 
     A[Collect positions<br/>every 2 min, filter monitored callsigns]
     B[Identify the flight<br/>once per flight: origin and planned destination]
     C[Detect<br/>trajectory, squawk, landing elsewhere]
-    D{Possible diversion?}
+    D{Suspect?}
+    G{Route checked<br/>with FR24?}
+    H[Check the route with FR24<br/>1 credit per suspect]
+    K[Route corrected<br/>no alert]
+    L[Held<br/>no alert, retry in 10 min]
     E[Confirm<br/>actual destination, diverted flag, track]
     F[Alert and dashboard<br/>Possible, Confirmed, Landed, Closed]
     X[Nothing to store]
@@ -33,10 +37,32 @@ flowchart TD
     B --> C
     C --> D
     D -- no --> X
-    D -- yes --> E
+    D -- yes --> G
+    G -- yes --> E
+    G -- no --> H
+    H -- same route --> E
+    H -- other route --> K
+    H -- no answer --> L
     CF --> E
     E --> F
 ```
+
+## Where each piece of information comes from
+
+The rule (B11): **no alert is opened on information from a weak source alone.**
+
+| Information | Source | Strength | Checked by |
+| --- | --- | --- | --- |
+| Position, altitude, speed, heading, squawk | OpenSky (the aircraft's own ADS-B signal) | strong | — |
+| Origin and planned destination, normal flights | routes file (VRS standing data, matched on callsign) | **weak**: Vueling reuses callsigns; 3 of 3 wrong on 2026-11-29 | shown as "unverified" on the map |
+| Origin and planned destination, suspects | Flightradar24 flight summary (the airline's flight data) | strong | route check before any alert |
+| Estimated alternate | our trajectory rule | medium: only as good as the planned destination | needs a checked route |
+| Diversion confirmed | FR24 `dest_icao_actual`, AeroAPI `diverted` flag, aircraft on the ground at another airport | strong | — |
+| AeroAPI destination differs, no flag | AeroAPI | counts only on a checked route with the same origin | otherwise `route_mismatch`, ignored |
+| Landing | FR24 landing time, aircraft on the ground | strong | — |
+
+Every cycle stores its route checks (`cycles.route_checks`: checked, corrected, held), and the
+dashboard footer shows the last 24 hours.
 
 ## Steps
 
@@ -44,7 +70,8 @@ flowchart TD
 | --- | --- | --- | --- |
 | Collect positions | every 2 min | OpenSky (whole world, 4 credits) and/or Wingbits | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
 | Identify the flight | once per flight | daily routes file, looked up locally (free); FR24 flight summary light (1 credit) when missing or implausible | flight record: callsign, airline, flight number, origin, planned destination, route source |
-| Detect | every new position | internal rules | nothing, or a **Possible** event with estimated airport, confidence and evidence |
+| Detect | every new position | internal rules | nothing, or a suspect with estimated airport, confidence and evidence |
+| Check the route | suspects whose route came from the routes file | FR24 flight summary light (1 credit) | route verified, corrected (no alert) or held (no alert) |
 | Confirm | Possible events only | FR24 `dest_icao_actual`, AeroAPI `diverted`, Wingbits path, aircraft on the ground at another airport | **Confirmed** or dismissed |
 | Close | per event | FR24 landing time | closed 30 min after landing, or 3 h after the last data |
 
@@ -72,5 +99,6 @@ flowchart TD
 - ~~Wingbits area and batch counting~~ answered on the first real run: 150 nm per query, a
   batch counts as one request. OpenSky is the primary position source (decision B8).
 - When FR24 fills `dest_icao_actual` in a real diversion: during the flight or after landing.
-- Quality of the routes file for each airline (Vueling: 10,729 routes; first callsigns checked matched).
+- ~~Quality of the routes file~~ answered on 2026-11-29: not good enough to alert on (3 of 3
+  suspects had a wrong route). It stays as a free hint; suspects are checked with FR24 (B11).
 - First version: Vueling only, or all monitored airlines.

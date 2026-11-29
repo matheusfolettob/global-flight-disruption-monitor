@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from app.web.main import app
-from tests.test_cycle import env, settings, vector  # noqa: F401  (fixture)
+from tests.test_cycle import env, fr24_route, settings, vector  # noqa: F401  (fixture)
 from tests.test_detection import BCN, LLEIDA, ZAZ, fly
 from tests.test_opensky import TOKEN_PATH
 
@@ -25,7 +25,7 @@ def _run_diversion(api, monkeypatch):
     for p in track:
         api.add("GET", "/api/states/all", {"states": [vector(p)]})
     api.add("GET", "/api/usage", {"data": []})
-    api.add("GET", "/api/flight-summary/light", {"data": []})
+    api.add("GET", "/api/flight-summary/light", fr24_route())
     st = settings()
     sources = build_sources(st, transport=api.transport)
     state = cycle.CycleState()
@@ -51,6 +51,8 @@ def test_dashboard_endpoints(env, api, monkeypatch):  # noqa: F811
     assert live[0]["callsign"] == "VLG2001" and live[0]["origin"] == "MAD"
     assert live[0]["event"] == "possible" and live[0]["event_id"]
     assert live[0]["origin_ap"]["lat"] is not None
+    assert live[0]["route_source"] == "fr24" and live[0]["route_verified"]
+    assert s["route_checks_24h"]["routes_checked"] == 1
     track = client.get(f"/api/flights/{live[0]['flight_id']}/track").json()
     assert len(track) > 5 and {"lat", "lon", "at"} <= set(track[0])
     assert client.get("/api/flights/999/track").status_code == 404

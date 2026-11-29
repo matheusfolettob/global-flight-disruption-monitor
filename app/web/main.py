@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
+from app.flows.verify import VERIFIED_SOURCES
 from app.sources.factory import build_sources
 from app.storage import repo
 from app.storage.db import session_scope
@@ -77,6 +78,17 @@ def _event_row(session, e: EventRow) -> dict:
     }
 
 
+def _route_checks(session, since) -> dict:
+    """Route checks (B11) summed over the cycles since ``since``."""
+    total = {"routes_checked": 0, "routes_corrected": 0, "held": 0}
+    for checks in session.scalars(
+        select(CycleRow.route_checks).where(CycleRow.started_at >= since)
+    ):
+        for k, v in (checks or {}).items():
+            total[k] = total.get(k, 0) + v
+    return total
+
+
 @app.get("/health")
 def health():
     with session_scope() as s:
@@ -119,8 +131,10 @@ def summary():
                 "confirmations": last.confirmations,
                 "events_changed": last.events_changed,
                 "errors": last.errors or {},
+                "route_checks": last.route_checks or {},
             },
             "cycles_24h": cycles_24h,
+            "route_checks_24h": _route_checks(s, day_ago),
             "flights_today": flights_today,
             "open_events": counts["open_events"],
             "spend": spend,
@@ -167,6 +181,8 @@ def live():
                 "squawk": p.squawk, "at": _iso(p.observed_at),
                 "vertical_rate_fpm": p.vertical_rate_fpm, "source": p.source,
                 "airline_icao": f.airline_icao,
+                "route_source": f.route_source,
+                "route_verified": f.route_source in VERIFIED_SOURCES,
                 "origin_ap": _airport(s, f.origin_icao),
                 "destination_ap": _airport(s, f.destination_icao),
                 "event": events.get(f.id, (None, None))[1],

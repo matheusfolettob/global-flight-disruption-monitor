@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from app.detection.engine import ProviderNews
 from app.flows import confirmation, positions, routes
 from app.sources.http import QuotaExceeded, Unavailable
 from app.sources.models import AeroFlight, AircraftState, Airport, AutopilotState, Route
@@ -148,11 +149,24 @@ def test_confirmation_without_providers_or_with_failures():
     assert "fr24" in failed.errors and failed.signals == []
 
 
-def test_destination_changed_signal_without_diverted_flag():
+def test_destination_changed_counts_only_on_a_checked_route_with_the_same_origin():
     aero = FakeAero(AeroFlight("x", "VLG1234", None, None, None, "LEBL", "LEZG",
                                False, False, "En Route", T, None, None))  # fmt: skip
-    result = confirmation.confirm(
-        confirmation.Suspect("VLG24CL", "LEMD", flight_number="VLG1234"), aeroapi=aero
-    )
+    checked = confirmation.Suspect("VLG24CL", "LEMD", flight_number="VLG1234",
+                                   origin_icao="LEBL", route_verified=True)  # fmt: skip
+    result = confirmation.confirm(checked, aeroapi=aero)
     assert [s.kind for s in result.signals] == ["destination_changed"]
     assert not result.provider_confirms and aero.ident == "VLG1234"
+
+
+def test_other_destination_on_an_unchecked_or_other_route_is_a_mismatch_not_a_diversion():
+    # 2026-11-29, VLG48QJ: routes file said LIMC-LEBL; AeroAPI said LEVC-LIRQ, not diverted.
+    aero = FakeAero(AeroFlight("x", "VLG48QJ", None, None, None, "LEVC", "LIRQ",
+                               False, False, "En Route", T, None, None))  # fmt: skip
+    for suspect in (
+        confirmation.Suspect("VLG48QJ", "LEBL", origin_icao="LIMC", route_verified=False),
+        confirmation.Suspect("VLG48QJ", "LEBL", origin_icao="LIMC", route_verified=True),
+    ):
+        result = confirmation.confirm(suspect, aeroapi=aero)
+        assert [s.kind for s in result.signals] == ["route_mismatch"]
+        assert ProviderNews.from_confirmation(result).diverted_to is None

@@ -5,7 +5,8 @@ calls stay few. Each provider is optional: a missing key, a failure or an exhaus
 recorded and the others still run.
 
 1. Flightradar24 flight summary: actual destination (``dest_icao_actual``) and landing.
-2. AeroAPI: the ``diverted`` flag and the destination FlightAware shows now.
+2. AeroAPI: the ``diverted`` flag and the destination FlightAware shows now. A different
+   destination without the flag counts only on a checked route with the same origin.
 3. Wingbits: the autopilot's selected heading and altitude, emergency status, and the track.
 
 The result lists every signal; deciding what to do with them is the detection's job.
@@ -31,6 +32,8 @@ class Suspect:
     callsign: str
     planned_destination_icao: str | None
     icao24: str | None = None
+    origin_icao: str | None = None
+    route_verified: bool = False
     flight_number: str | None = None  # VY1234 or VLG1234, for AeroAPI
     fr24_id: str | None = None
 
@@ -38,7 +41,8 @@ class Suspect:
 @dataclass(frozen=True)
 class Signal:
     source: str
-    kind: str  # diverted_to, diverted_flag, landed, emergency, destination_changed
+    kind: str  # diverted_to, diverted_flag, landed, emergency, destination_changed,
+    #            route_mismatch (another flight or a wrong route: never counts as a diversion)
     airport_icao: str | None = None
     at: datetime | None = None
     detail: str = ""
@@ -115,13 +119,19 @@ def _aeroapi_step(result: ConfirmationResult, aeroapi) -> None:
         and s.planned_destination_icao
         and flight.destination_icao != s.planned_destination_icao
     ):
+        # A different destination without the diverted flag counts only when it is the same
+        # flight on a checked route: same origin, route verified. Otherwise our route (or
+        # the flight AeroAPI matched) is wrong, not the aircraft (2026-11-29: FLR, BIO).
+        same_flight = bool(flight.origin_icao) and flight.origin_icao == s.origin_icao
+        kind = "destination_changed" if same_flight and s.route_verified else "route_mismatch"
         result.signals.append(
             Signal(
                 "aeroapi",
-                "destination_changed",
+                kind,
                 flight.destination_icao,
                 None,
-                f"planned {s.planned_destination_icao}",
+                f"planned {s.planned_destination_icao}; AeroAPI {flight.origin_icao}"
+                f"-{flight.destination_icao}",
             )  # fmt: skip
         )
 
