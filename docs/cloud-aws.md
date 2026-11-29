@@ -6,7 +6,7 @@ front of the dashboard.
 
 ```mermaid
 flowchart LR
-    subgraph AWS["AWS account (us-east-1)"]
+    subgraph AWS["AWS account (us-east-2)"]
         PS[(Parameter Store<br/>/gfdm/* keys, SecureString)]
         subgraph EC2["EC2 t4g.small · Ubuntu 24.04 · role gfdm-ec2"]
             SVC[systemd gfdm<br/>scripts/cloud-start.sh] --> C[docker compose<br/>db · migrate · worker · crosscheck · web]
@@ -28,7 +28,7 @@ flowchart LR
 | Firewall | Security group `gfdm-web` | Only 80 (certificate) and 443 (dashboard) are open |
 | Public address | `<ip-with-dashes>.sslip.io` | Free DNS name that points to the IP, so Caddy gets a real HTTPS certificate |
 
-## Cost (us-east-1, on demand)
+## Cost (us-east-2, on demand)
 
 | Item | US$/month |
 | --- | --- |
@@ -46,8 +46,10 @@ Terminated: nothing.
 
 1. **Account safety.** MFA on the root user. Billing → Budgets → create a monthly budget of
    US$ 20 with an e-mail alert.
-2. **Region.** Top right of the console: `US East (N. Virginia) us-east-1`. Everything below
-   in the same region.
+2. **Region: `us-east-2` (Ohio).** A Free plan account is locked to the region its project was
+   given (a service control policy denies the others; activating advanced features to lift it
+   ends the Free plan). Same t4g.small price as us-east-1. Everything below in that region;
+   the scripts read the region from the instance, so nothing in the code names it.
 3. **Keys.** Systems Manager → Parameter Store → Create parameter, once per name, type
    `SecureString`, default KMS key:
    `/gfdm/OPENSKY_CLIENT_ID`, `/gfdm/OPENSKY_CLIENT_SECRET`, `/gfdm/WINGBITS_API_KEY`,
