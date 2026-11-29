@@ -130,13 +130,20 @@ class FR24Client:
         return rows
 
     def live_positions(self, operating_as: list[str]) -> list[dict]:
-        return self._get("/live/flight-positions/full", {"operating_as": ",".join(operating_as)})
+        """In batches of MAX_IDS_PER_CALL airlines: a longer list is refused by FR24."""
+        return self._batched("/live/flight-positions/full", "operating_as", operating_as)
+
+    def _batched(self, path: str, name: str, values: list[str]) -> list[dict]:
+        rows: list[dict] = []
+        for i in range(0, len(values), MAX_IDS_PER_CALL):
+            rows.extend(self._get(path, {name: ",".join(values[i : i + MAX_IDS_PER_CALL])}))
+        return rows
 
     def live_positions_light(self, callsigns: list[str]) -> list[dict]:
         """Live positions light of a few flights by callsign: 6 credits per returned flight."""
         if not callsigns:
             return []
-        return self._get("/live/flight-positions/light", {"callsigns": ",".join(callsigns)})
+        return self._batched("/live/flight-positions/light", "callsigns", callsigns)
 
     def flight_summaries(self, fr24_ids: list[str]) -> list[dict]:
         rows: list[dict] = []

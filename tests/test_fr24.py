@@ -103,6 +103,13 @@ def recorded(calls):
     return handler
 
 
+def test_more_than_15_airlines_are_searched_in_batches():
+    calls = []
+    client = make_client(recorded(calls))
+    client.live_positions([f"A{i:02d}" for i in range(20)])
+    assert [len(c.url.params["operating_as"].split(",")) for c in calls] == [15, 5]
+
+
 def test_path_headers_and_airline_filter():
     calls = []
     client = make_client(recorded(calls))

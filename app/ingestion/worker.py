@@ -79,8 +79,12 @@ def _save_airline_status(
     """Remember when each airline was searched and how many flights it had in the air."""
     if not hasattr(provider, "last_counts") or getattr(provider, "collection", "") != "positions":
         return
-    runtime.save_airline_status(session, searched, provider.last_counts, now)
-    session.commit()
+    try:
+        runtime.save_airline_status(session, searched, provider.last_counts, now)
+        session.commit()
+    except Exception:  # the cycle's data is already saved; only the counter is lost
+        session.rollback()
+        logger.exception("Could not save the airline status")
 
 
 def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> None:
@@ -108,6 +112,9 @@ class Worker:
         self.last_method: str | None = None
         self.last_cycle_at: datetime | None = None
         self.last_fast_at: datetime | None = None
+        # When each airline was last searched by this worker, kept in memory too: if saving
+        # the status to the database fails, the extra search must not repeat every minute.
+        self.searched_at: dict[str, datetime] = {}
 
     def provider_for(self, method: str) -> FlightDataProvider:
         kind = "simulator" if method == runtime.SIMULATOR else "flightradar24"
@@ -138,6 +145,8 @@ class Worker:
             if method != self.last_method:
                 logger.info("Collection method: %s", method)
             self.last_method, self.last_cycle_at = method, now
+            for icao in airlines:
+                self.searched_at[icao] = now
             provider = self.provider_for(method)
             if hasattr(provider, "interval"):
                 provider.interval = timedelta(minutes=interval)
@@ -236,13 +245,15 @@ class Worker:
         status = runtime.airline_status(session)
         stale = []
         for icao in airlines:
-            searched = (status.get(icao) or {}).get("searched_at")
-            if not searched or now - datetime.fromisoformat(searched) >= timedelta(
-                minutes=interval
-            ):
+            saved = (status.get(icao) or {}).get("searched_at")
+            times = [t for t in (saved and datetime.fromisoformat(saved),
+                                 self.searched_at.get(icao)) if t]  # fmt: skip
+            if not times or now - max(times) >= timedelta(minutes=interval):
                 stale.append(icao)
         if not stale:
             return None
+        for icao in stale:  # before the paid call: a failure later never repeats it
+            self.searched_at[icao] = now
         logger.info("Extra search for airlines without recent data: %s", ",".join(stale))
         provider.airlines = airlines
         provider.extra_airlines = stale
