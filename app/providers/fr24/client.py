@@ -36,6 +36,11 @@ CREDITS_PER_ROW = {
     "/flight-tracks": 40,
     "/usage": 0,
 }
+# Flight summary rows of flights that already ended (historical, up to 30 days old).
+HISTORICAL_CREDITS_PER_ROW = {
+    "/flight-summary/full": 3,
+    "/flight-summary/light": 2,
+}
 
 
 class FR24Client:
@@ -56,12 +61,27 @@ class FR24Client:
         self.calls = 0
         """Chamadas feitas desde o início do processo (para acompanhar o gasto de créditos)."""
         self._spent: deque[tuple[datetime, int]] = deque()
+        self.last_cost = 0
         """Estimated credits per call, to enforce the daily cap even if /usage lags."""
 
-    def _charge(self, path: str, rows: int) -> None:
+    def _charge(self, path: str, rows: list[dict]) -> None:
+        """Local estimate of what FR24 bills, per its credit table.
+
+        Flight summary bills a flight as live only while ``flight_ended`` is false; an ended
+        flight (up to 30 days old) is historical and costs more. An empty response costs 1.
+        """
         per_row = CREDITS_PER_ROW.get(path, 1)
-        if per_row:
-            self._spent.append((datetime.now(UTC), per_row * rows if rows else 1))
+        if not per_row:
+            return
+        if not rows:
+            cost = 1
+        elif path in HISTORICAL_CREDITS_PER_ROW:
+            ended = sum(1 for r in rows if r.get("flight_ended"))
+            cost = per_row * (len(rows) - ended) + HISTORICAL_CREDITS_PER_ROW[path] * ended
+        else:
+            cost = per_row * len(rows)
+        self._spent.append((datetime.now(UTC), cost))
+        self.last_cost = cost
 
     def estimated_credits_24h(self) -> int:
         """Credits this process estimates it spent in the last 24 h."""
@@ -103,7 +123,7 @@ class FR24Client:
             raise ProviderError(f"FR24 {url}: erro {status}: {response.text[:300]}")
         body = response.json()
         rows = body.get("data") or [] if isinstance(body, dict) else []
-        self._charge(path, len(rows))
+        self._charge(path, rows)
         return rows
 
     def live_positions(self, operating_as: list[str]) -> list[dict]:

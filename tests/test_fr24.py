@@ -1,6 +1,6 @@
 """Adapter do Flightradar24 com respostas gravadas (sem chamar a API)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -196,8 +196,20 @@ def test_summary_mode_finds_flights_and_follows_known_ones():
     assert snapshots["39a0ffff"].actual_arrival_icao == "LERS"
     # The landed flight is no longer followed; the live one is.
     assert set(provider._rows) == {"39a0b1c2"}
-    # 1 credit per returned flight.
-    assert provider.client.estimated_credits_24h() == 2
+    # 1 credit for the live flight, 2 for the one that ended (FR24 bills it as historical).
+    assert provider.client.estimated_credits_24h() == 3
+
+
+def test_resume_skips_the_four_hour_look_back():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"])
+    provider.resume(NOW - timedelta(minutes=15), {"39a0ffff"})
+    provider.fetch_snapshots(NOW)
+    window = calls[1].url.params
+    # Discovery continues from the last run (minus 5 min overlap), not 4 h back.
+    assert window["flight_datetime_from"] == "2026-11-28T17:40:00"
+    assert calls[2].url.params["flight_ids"] == "39a0ffff"
+    assert provider.last_window_end == NOW
 
 
 def test_daily_credit_cap_pauses_collection():
@@ -209,6 +221,21 @@ def test_daily_credit_cap_pauses_collection():
         assert provider.credits_24h == 15000
     finally:
         USED[0] = 0
+
+
+def test_cap_keeps_the_last_known_total_when_usage_fails(monkeypatch):
+    from app.providers.base import ProviderRateLimitedError
+
+    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], daily_credit_cap=15000)
+    provider.last_reported = 15200  # seeded by the worker from the database after a restart
+
+    def refuse():
+        raise ProviderRateLimitedError("FR24 429")
+
+    monkeypatch.setattr(provider.client, "credits_used_24h", refuse)
+    with pytest.raises(ProviderError, match="credit cap"):
+        provider.fetch_snapshots(NOW)
+    assert provider.credits_24h == 15200 and provider.reported_fresh is False
 
 
 def test_credit_meter_whenever_there_is_a_token(monkeypatch):
@@ -233,9 +260,9 @@ def test_credit_meter_whenever_there_is_a_token(monkeypatch):
 
 
 def test_credit_meter_says_why_when_usage_fails(monkeypatch):
+    import app.providers.fr24.client as client_mod
     from app.api import credits
     from app.core.config import Settings
-    import app.providers.fr24.client as client_mod
 
     monkeypatch.setattr(credits, "_cache", {})
     monkeypatch.setattr(credits, "_errors", {})

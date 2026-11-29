@@ -113,3 +113,48 @@ def set_interval(session: Session, method: str, minutes: int) -> None:
 def fr24_credits_per_day(interval: int) -> int:
     """Estimate for the fr24 method: about 1 credit per flight in the air per cycle."""
     return TYPICAL_FLIGHTS_IN_AIR * (24 * 60 // interval)
+
+
+FR24_USAGE_PREFIX = "fr24_usage:"
+
+
+def save_fr24_usage(session: Session, period: str, credits: int, at: datetime) -> None:
+    """Last good reading of FR24 /api/usage, shared by the API meter and the worker's cap."""
+    set_value(session, f"{FR24_USAGE_PREFIX}{period}", f"{credits}@{at.isoformat()}")
+
+
+def fr24_usage(session: Session, period: str) -> tuple[int | None, datetime | None]:
+    value = get_value(session, f"{FR24_USAGE_PREFIX}{period}")
+    if not value or "@" not in value:
+        return None, None
+    credits, at = value.split("@", 1)
+    return int(credits), datetime.fromisoformat(at)
+
+
+def same_data_methods(method: str) -> list[str]:
+    """Methods whose data the dashboard shows together: simulated or real, never mixed."""
+    return [SIMULATOR] if method == SIMULATOR else [FR24, HYBRID]
+
+
+def position_providers(method: str) -> list[str]:
+    """Provider codes whose positions belong to ``method``'s kind of data."""
+    return ["simulator"] if method == SIMULATOR else ["flightradar24", "opensky"]
+
+
+FR24_WINDOW_END = "fr24_window_end"
+
+
+def fr24_flying_ids(session: Session, since: datetime) -> set[str]:
+    """FR24 ids of flights seen in the air (no arrival) since ``since``: read again on resume."""
+    rows = session.scalars(
+        select(m.FlightExternalId.external_id)
+        .join(m.Provider, m.FlightExternalId.provider_id == m.Provider.id)
+        .join(m.FlightSnapshot, m.FlightSnapshot.flight_id == m.FlightExternalId.flight_id)
+        .where(
+            m.Provider.code == "flightradar24",
+            m.FlightSnapshot.received_at >= since,
+            m.FlightSnapshot.actual_arrival_at.is_(None),
+        )
+        .distinct()
+    )
+    return set(rows)

@@ -102,6 +102,9 @@ class Flightradar24Provider(FlightDataProvider):
         self.daily_credit_cap = daily_credit_cap
         self.interval = timedelta(minutes=interval_minutes)
         self.credits_24h: int | None = None
+        self.last_reported: int | None = None
+        """Last FR24 /usage total (24 h); the worker seeds it from the database on restart."""
+        self.reported_fresh = False
         """Last known credits spent in 24 h (shown in the logs and checked against the cap)."""
         self.follow = follow
         self.watch: set[str] = set()
@@ -115,6 +118,7 @@ class Flightradar24Provider(FlightDataProvider):
         self._last_live: dict[str, datetime] = {}
         """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
         self._last_window_end: datetime | None = None
+        self._resume_ids: set[str] = set()
 
     def fetch_snapshots(self, now: datetime) -> list[FlightSnapshot]:
         self._check_credit_cap()
@@ -126,9 +130,14 @@ class Flightradar24Provider(FlightDataProvider):
         estimate = self.client.estimated_credits_24h()
         try:
             reported = self.client.credits_used_24h()
+            self.last_reported = reported
+            self.reported_fresh = True
         except ProviderError as exc:
-            logger.warning("FR24 /usage failed (%s); using the local estimate", exc)
-            reported = 0
+            # E.g. a 429 right after a restart: keep the last known total (saved in the
+            # database by the worker) instead of trusting a local estimate that starts at 0.
+            logger.warning("FR24 /usage failed (%s); using the last known total", exc)
+            reported = self.last_reported or 0
+            self.reported_fresh = False
         self.credits_24h = max(reported, estimate)
         logger.info(
             "FR24 credits in the last 24 h: %s (cap %s)",
@@ -140,6 +149,21 @@ class Flightradar24Provider(FlightDataProvider):
                 f"FR24 daily credit cap reached ({self.credits_24h}/{self.daily_credit_cap}); "
                 "collection paused until the 24 h total drops"
             )
+
+    def resume(self, window_end: datetime, flying_ids: set[str]) -> None:
+        """Pick up after a restart without the 4-hour first look-back.
+
+        The look-back returns flights that already landed, which FR24 bills as historical
+        (2 credits each). Instead, discovery starts where the last run stopped and the flights
+        that were flying then are read again by id.
+        """
+        if self._last_window_end is None:
+            self._last_window_end = window_end
+            self._resume_ids = set(flying_ids)
+
+    @property
+    def last_window_end(self) -> datetime | None:
+        return self._last_window_end
 
     def _from_summaries(self, now: datetime) -> list[FlightSnapshot]:
         # The time filter uses first_seen: each flight shows up once, when it first appears.
@@ -159,9 +183,13 @@ class Flightradar24Provider(FlightDataProvider):
         # Flights to read again: all known flights ("all"), or only the ones with an open
         # event ("suspects", used together with OpenSky positions).
         known = [fid for fid in self._rows if fid not in fresh]
+        known += [fid for fid in self._resume_ids if fid not in fresh and fid not in self._rows]
+        self._resume_ids = set()
         follow = known if self.follow == "all" else [f for f in known if f in self.watch]
         if follow:
             fresh.update({r["fr24_id"]: r for r in self.client.summary_light_by_ids(follow)})
+            for fid in fresh:
+                self._first_seen.setdefault(fid, now)
         self._rows.update(fresh)
 
         snapshots = []

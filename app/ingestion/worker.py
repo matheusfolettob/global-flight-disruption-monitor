@@ -15,6 +15,7 @@ from app.alerts.live_positions import open_event_external_ids, run_opensky_cycle
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 from app.providers.base import FlightDataProvider
+from app.providers.fr24.provider import FIRST_DISCOVERY_WINDOW
 from app.providers.registry import build_provider
 from app.repositories import runtime
 from app.repositories.db import get_engine
@@ -42,6 +43,39 @@ def apply_method(provider: FlightDataProvider, method: str, session) -> None:
 
 
 TICK_MINUTES = 1
+
+
+def _seed_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> None:
+    """After a restart, start the FR24 cap from the last known total (if under 24 h old)."""
+    if not hasattr(provider, "last_reported") or provider.last_reported is not None:
+        return
+    credits, at = runtime.fr24_usage(session, "24h")
+    if credits is not None and at is not None and now - at < timedelta(hours=24):
+        provider.last_reported = credits
+
+
+def _resume_fr24(provider: FlightDataProvider, session, now: datetime) -> None:
+    """After a restart, continue FR24 discovery where it stopped (see provider.resume)."""
+    if not hasattr(provider, "resume") or provider.last_window_end is not None:
+        return
+    value = runtime.get_value(session, runtime.FR24_WINDOW_END)
+    if not value:
+        return
+    window_end = datetime.fromisoformat(value)
+    if now - window_end > FIRST_DISCOVERY_WINDOW:
+        return  # off for too long: the normal 4-hour look-back is needed
+    flying = runtime.fr24_flying_ids(session, window_end - timedelta(minutes=30))
+    provider.resume(window_end, flying)
+    logger.info("FR24 resumed from %s; %s flights still flying", window_end, len(flying))
+
+
+def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> None:
+    if getattr(provider, "reported_fresh", False) and provider.last_reported is not None:
+        runtime.save_fr24_usage(session, "24h", provider.last_reported, now)
+    window_end = getattr(provider, "last_window_end", None)
+    if window_end is not None:
+        runtime.set_value(session, runtime.FR24_WINDOW_END, window_end.isoformat())
+    session.commit()
 
 
 class Worker:
@@ -87,7 +121,9 @@ class Worker:
             if hasattr(provider, "interval"):
                 provider.interval = timedelta(minutes=interval)
             apply_method(provider, method, session)
-            return run_cycle(
+            _seed_fr24_usage(provider, session, now)
+            _resume_fr24(provider, session, now)
+            result = run_cycle(
                 session,
                 provider,
                 now,
@@ -97,6 +133,8 @@ class Worker:
                     collection_method=method,
                 ),
             )
+            _save_fr24_usage(provider, session, now)
+            return result
         except Exception:
             session.rollback()
             logger.exception("Ciclo falhou")

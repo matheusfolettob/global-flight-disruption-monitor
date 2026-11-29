@@ -94,8 +94,11 @@ hybrid). Each method has its own cycle interval, which you can change next to th
 credit estimate updates with it. The starting values come from `.env`:
 `POLLING_INTERVAL_MINUTES` for the simulator and `FR24_INTERVAL_MINUTES` (15) for both
 Flightradar24 methods, so a 1-minute demo setting for the simulator never speeds up
-Flightradar24. Each Flightradar24 cycle costs about 1 credit per flight in the air (about
-9,600 a day every 15 min); `FR24_DAILY_CREDIT_CAP` pauses collection whatever the interval.
+Flightradar24. Each Flightradar24 cycle costs about 1 credit per flight in the air, and 2
+for the last read after a flight lands, because FR24 bills a flight as live only while
+`flight_ended` is false (about 7,000 to 10,000 a day every 15 min). The very first cycle
+looks 4 h back and pays 2 credits for every flight in that window that already landed; after
+a restart the monitor continues where it stopped instead, so that cost is paid once; `FR24_DAILY_CREDIT_CAP` pauses collection whatever the interval.
 The change takes effect on the next cycle (within a minute), with no restart; every cycle and every alert records the method that produced it, so
 the two can be compared later (`GET /alerts?method=fr24` or `?method=hybrid`).
 
