@@ -61,11 +61,19 @@
     </section>
   </main>
 
-  <main class="main" id="view-cov" hidden style="grid-template-columns:minmax(0,1fr)">
-    <section class="panel hist"><div class="ch"><h2>OpenSky x Wingbits by region</h2>
-      <span><select id="covh" aria-label="Period"><option value="1">last hour</option><option value="6">last 6 h</option><option value="24">last 24 h</option></select></span></div>
-      <div class="scroll" id="covbody"></div>
+  <main class="main" id="view-cov" hidden>
+    <section class="mapwrap" id="covmap">
+      <div class="maptools"><button id="czin" aria-label="Zoom in">+</button><button id="czout" aria-label="Zoom out">−</button><button id="czfit" aria-label="Fit to view" title="Fit to view">⤢</button></div>
+      <div class="legend">
+        <span><i class="sw" style="--c:#3ECF8E"></i>OpenSky covers</span>
+        <span><i class="sw" style="--c:#39C4D6"></i>Wingbits adds · collected</span>
+        <span><i class="sw" style="--c:#FF6A55"></i>Nobody sees</span>
+        <span><i class="sw" style="--c:#F5C542"></i>Testing</span>
+        <span>Only cells where the monitored airlines fly</span>
+      </div>
+      <div class="nolive" id="covempty" hidden><b>No cells yet</b><span>The scope is built in the first cycle after start. Is the worker running?</span></div>
     </section>
+    <aside class="panel" id="covpanel"><div class="empty">Loading…</div></aside>
   </main>
 
   <footer class="sources" id="sources"></footer>

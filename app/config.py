@@ -45,7 +45,6 @@ class Settings(BaseSettings):
     wingbits_monthly_requests: int = 30000
     # Area searched for positions; split into boxes no larger than the plan allows.
     wingbits_bbox: str = "27,-19,62,33"
-    wingbits_regions: str = ""
     scope_min_routes: int = 10
     """B13: a cell is in scope with at least this many routes of the airlines crossing it..."""
     scope_min_flights_per_day: float = 3

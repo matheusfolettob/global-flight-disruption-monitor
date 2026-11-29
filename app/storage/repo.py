@@ -14,6 +14,7 @@ from app.storage.tables import (
     CellFlightRow,
     CellHourRow,
     CellRow,
+    CellStatusRow,
     EventRow,
     FlightRow,
     PositionRow,
@@ -455,3 +456,34 @@ def prune_coverage(session: Session, now: datetime, keep_days: int = 14) -> None
     cutoff = now - timedelta(days=keep_days)
     session.execute(delete(CellFlightRow).where(CellFlightRow.day < cutoff.date()))
     session.execute(delete(CellHourRow).where(CellHourRow.hour < cutoff))
+
+
+def cell_24h(session: Session, cells: set[str], since: datetime) -> dict[str, dict]:
+    """OpenSky aircraft and hole clues per cell since ``since`` (sums over the hours)."""
+    if not cells:
+        return {}
+    rows = session.execute(
+        select(CellHourRow.cell, func.sum(CellHourRow.opensky_all), func.sum(CellHourRow.lost),
+               func.sum(CellHourRow.lost_low))
+        .where(CellHourRow.hour >= since, CellHourRow.cell.in_(cells))
+        .group_by(CellHourRow.cell)
+    ).all()  # fmt: skip
+    return {c: {"opensky": a or 0, "lost": b or 0, "lost_low": d or 0} for c, a, b, d in rows}
+
+
+def cell_statuses(session: Session) -> dict[str, CellStatusRow]:
+    return {r.cell: r for r in session.scalars(select(CellStatusRow))}
+
+
+def save_cell_test(session: Session, cell: str, state, next_at: datetime, result: dict,
+                   now: datetime) -> None:  # fmt: skip
+    row = session.get(CellStatusRow, cell)
+    if row is None:
+        row = CellStatusRow(cell=cell, status="unknown", streak=0, tests=0)
+        session.add(row)
+    if row.status != state.status:
+        row.changed_at = now
+    row.status, row.candidate = state.status, state.candidate
+    row.streak, row.tests = state.streak, state.tests
+    row.last_test_at, row.next_test_at, row.last_result = now, next_at, result
+    session.flush()

@@ -183,3 +183,18 @@ class CellHourRow(Base):
     lost: Mapped[int] = mapped_column(Integer, default=0)
     lost_low: Mapped[int] = mapped_column(Integer, default=0)
     found: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class CellStatusRow(Base):
+    """Validated coverage status of a cell, from Wingbits tests (B13 phase 2)."""
+
+    __tablename__ = "cell_status"
+    cell: Mapped[str] = mapped_column(String(12), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), default="unknown")
+    candidate: Mapped[str | None] = mapped_column(String(16))
+    streak: Mapped[int] = mapped_column(Integer, default=0)
+    tests: Mapped[int] = mapped_column(Integer, default=0)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_result: Mapped[dict | None] = mapped_column(JSON)
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

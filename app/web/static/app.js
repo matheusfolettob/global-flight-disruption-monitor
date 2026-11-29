@@ -426,33 +426,118 @@ function showTab(t) {
 $("tab-live").onclick = () => showTab("live");
 $("tab-hist").onclick = () => showTab("hist");
 $("tab-cov").onclick = () => showTab("cov");
-$("covh").onchange = () => loadCoverage().catch(() => {});
+// ---------------------------------------------------------------- coverage tab: world map of cells (B13)
+const CSTAT = {
+  opensky_covers: ["OpenSky covers", "#3ECF8E"],
+  wingbits_adds: ["Wingbits adds · collected", "#39C4D6"],
+  unseen: ["Nobody sees", "#FF6A55"],
+  unknown: ["Testing", "#F5C542"],
+};
+const C = { svg: null, root: null, base: null, cells: null, proj: null, path: null, zoom: null, data: null, sel: null, fitted: false };
+const cstat = (c) => (c.status === "unknown" || (c.candidate && c.candidate !== c.status) ? "unknown" : c.status);
 
-// ---------------------------------------------------------------- coverage tab (B12)
-function covBar(os, both, wb) {
-  const t = os + both + wb || 1;
-  const seg = (cls, v, title) => (v ? `<span class="${cls}" style="width:${(v / t) * 100}%" title="${title}: ${v}">${v >= t * 0.08 ? v : ""}</span>` : "");
-  return `<div class="bar">${seg("os", os, "Only OpenSky")}${seg("bo", both, "Both")}${seg("wb", wb, "Only Wingbits")}</div>`;
+function initCovMap() {
+  if (C.svg || !M.world) return;
+  const host = $("covmap");
+  C.svg = d3.select(host).insert("svg", ":first-child").attr("role", "img").attr("aria-label", "Coverage map");
+  C.root = C.svg.append("g");
+  C.base = C.root.append("g");
+  C.cells = C.root.append("g");
+  C.proj = d3.geoMercator();
+  C.path = d3.geoPath(C.proj);
+  C.zoom = d3.zoom().scaleExtent([1, 60]).on("zoom", (ev) => C.root.attr("transform", ev.transform));
+  C.svg.call(C.zoom);
+  $("czin").onclick = () => C.svg.transition().call(C.zoom.scaleBy, 1.6);
+  $("czout").onclick = () => C.svg.transition().call(C.zoom.scaleBy, 1 / 1.6);
+  $("czfit").onclick = () => covFit(true);
+  new ResizeObserver(() => { covLayout(); covFit(false); }).observe(host);
+  covLayout();
+}
+function covLayout() {
+  const host = $("covmap");
+  if (!C.svg || !host.clientWidth) return;
+  const W = host.clientWidth, H = host.clientHeight;
+  C.W = W; C.H = H;
+  C.proj.fitExtent([[0, 0], [W, H]], { type: "MultiPoint", coordinates: [[-180, -56], [180, -56], [-180, 78], [180, 78]] });
+  C.base.selectAll("*").remove();
+  C.base.append("path").attr("class", "grat").attr("d", C.path(d3.geoGraticule().step([10, 10])()));
+  C.base.append("g").selectAll("path").data(M.world.features).join("path").attr("class", "land").attr("d", C.path);
+  drawCells();
+}
+function drawCells() {
+  if (!C.svg || !C.data) return;
+  const rows = C.data.scope.map((c) => {
+    const [la0, lo0, la1, lo1] = c.bounds;
+    const [x0, y0] = C.proj([lo0, Math.min(la1, 85)]), [x1, y1] = C.proj([lo1, Math.max(la0, -85)]);
+    return { c, x: x0, y: y0, w: Math.max(0.5, x1 - x0), h: Math.max(0.5, y1 - y0) };
+  });
+  C.cells.selectAll("rect").data(rows, (d) => d.c.cell).join("rect")
+    .attr("class", (d) => "cell" + (C.sel === d.c.cell ? " sel" : ""))
+    .attr("x", (d) => d.x).attr("y", (d) => d.y).attr("width", (d) => d.w).attr("height", (d) => d.h)
+    .attr("fill", (d) => CSTAT[cstat(d.c)][1]).attr("fill-opacity", (d) => (cstat(d.c) === "unknown" ? 0.35 : 0.5))
+    .attr("stroke", (d) => CSTAT[cstat(d.c)][1])
+    .on("click", (e, d) => { e.stopPropagation(); C.sel = d.c.cell; drawCells(); covPanel(); });
+  $("covempty").hidden = rows.length > 0;
+}
+function covFit(animate) {
+  if (!C.svg || !C.data || !C.data.scope.length) return;
+  const xs = [], ys = [];
+  for (const c of C.data.scope) {
+    const [la0, lo0, la1, lo1] = c.bounds;
+    for (const p of [C.proj([lo0, Math.min(la1, 85)]), C.proj([lo1, Math.max(la0, -85)])]) { xs.push(p[0]); ys.push(p[1]); }
+  }
+  const [x0, x1] = d3.extent(xs), [y0, y1] = d3.extent(ys);
+  const k = Math.max(1, Math.min(40, 0.9 / Math.max((x1 - x0) / C.W, (y1 - y0) / C.H)));
+  const t = d3.zoomIdentity.translate(C.W / 2, C.H / 2).scale(k).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
+  (animate ? C.svg.transition().duration(750) : C.svg).call(C.zoom.transform, t);
+}
+function streak(c) {
+  if (!c.candidate || c.candidate === c.status) return "";
+  return `<span class="streak" title="${c.streak} of 3 agreeing tests">${[1, 2, 3].map((i) => `<s class="${i <= c.streak ? "on" : ""}"></s>`).join("")}</span>`;
+}
+function covPanel() {
+  const d = C.data;
+  if (!d) return;
+  const n = (k) => d.by_status[k] || 0;
+  const testing = d.scope.filter((c) => cstat(c) === "unknown").length;
+  const lc = d.last_cycle || {};
+  const kp = [
+    ["Cells in scope", d.cells, null],
+    ["Wingbits requests · 24 h", d.wingbits_requests_24h, null],
+    [CSTAT.opensky_covers[0], n("opensky_covers") - d.scope.filter((c) => c.status === "opensky_covers" && cstat(c) === "unknown").length, CSTAT.opensky_covers[1]],
+    [CSTAT.wingbits_adds[0], d.scope.filter((c) => c.status === "wingbits_adds").length, CSTAT.wingbits_adds[1]],
+    [CSTAT.unseen[0], d.scope.filter((c) => c.status === "unseen" && cstat(c) !== "unknown").length, CSTAT.unseen[1]],
+    [CSTAT.unknown[0], testing, CSTAT.unknown[1]],
+  ];
+  const head = `<div class="ch"><h2>Coverage scope</h2><span>${esc(Object.keys(d.by_reason).length ? "" : "")}updated ${d.updated_at ? hm(d.updated_at) : "—"}</span></div>
+    <div class="ckpis">${kp.map(([l, v, col]) => `<div><label>${col ? `<i class="sw" style="--c:${col}"></i>` : ""}${l}</label><b>${nf.format(v || 0)}</b></div>`).join("")}</div>
+    <div class="cnote">${lc.learning ? "Still learning: unknown cells are tested every 2 min (80 per request). " : ""}Last cycle: ${lc.collect || 0} cells collected, ${lc.probe || 0} tested${lc.stretch > 1 ? `, intervals ×${lc.stretch} to stay in the monthly plan` : ""}. Click a cell for details.</div>`;
+  const c = C.sel && d.scope.find((x) => x.cell === C.sel);
+  if (!c) { $("covpanel").innerHTML = head; return; }
+  const mf = c.monitored_flights, r = c.last_result || {};
+  const rows = [
+    ["Why in scope", c.reason === "both" ? "routes and flights seen" : c.reason === "planned" ? "routes of the airlines" : "flights seen"],
+    ["Airlines", esc(c.airlines.join(", ") || "—")],
+    ["Routes crossing", nf.format(c.planned_routes)],
+    ["Monitored flights / day", c.observed_per_day],
+    [`Monitored flights · ${d.hours} h`, `${mf.only_opensky} only OS · ${mf.both} both · ${mf.only_wingbits} only WB`],
+    ["OpenSky sees (all)", `${c.opensky_per_snapshot} per snapshot · ${c.opensky_low_per_snapshot} low`],
+    ["Lost by OpenSky", `${c.lost} (${c.lost_low} low) · found again ${c.found}`],
+    ["Last test", c.last_test_at ? `${hm(c.last_test_at)} · OS ${r.opensky ?? "—"} · WB ${r.wingbits ?? "—"} · only WB ${r.only_wingbits ?? "—"} (monitored ${r.monitored_only_wingbits ?? "—"})` : "not tested yet"],
+    ["Tests", `${c.tests}${c.next_test_at ? ` · next ${hm(c.next_test_at)}` : ""}`],
+  ];
+  $("covpanel").innerHTML = head + `<div class="scroll"><div class="chead">
+      <div class="flight">${esc(c.cell)}</div>
+      <div><span class="pill" style="--state:${CSTAT[cstat(c)][1]}">${CSTAT[cstat(c)][0]}</span>${c.candidate && c.candidate !== c.status ? ` <span class="upd">→ ${esc((CSTAT[c.candidate] || [c.candidate])[0])}</span>${streak(c)}` : ""}</div>
+      ${c.airports.length ? `<div class="aps">${c.airports.map(esc).join(" · ")}</div>` : ""}
+    </div><dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div>`;
 }
 async function loadCoverage() {
-  const c = await api(`/api/coverage?hours=${$("covh").value}`);
-  if (!c.regions.length) {
-    $("covbody").innerHTML = `<div class="empty">No comparison yet. It appears after the first cycle with Wingbits by region.</div>`;
-    return;
-  }
-  const f = (v, unit) => (v == null ? "—" : `${v}${unit}`);
-  $("covbody").innerHTML = `<div class="cov-leg"><span><i style="background:#FF8A5C"></i>Only OpenSky</span><span><i style="background:#74A9FF"></i>Both</span><span><i style="background:#3ECF8E"></i>Only Wingbits</span><span>Average aircraft per query · ${c.wingbits_requests} Wingbits requests in the period</span></div>
-  <div class="cov">${c.regions.map((r) => `<div class="cr">
-    <h3>${esc(r.region)}<small>${r.queries} queries</small></h3>
-    <div class="bars">
-      <div class="bl">Monitored airlines</div>${covBar(r.monitored_only_opensky, r.monitored_both, r.monitored_only_wingbits)}
-      <div class="bl">All aircraft</div>${covBar(r.only_opensky, r.both, r.only_wingbits)}
-    </div>
-    <div class="agree">When both see it:
-      <span>position <b>${f(r.median_distance_nm, " nm")}</b> apart</span>
-      <span>time <b>${f(r.median_gap_s, " s")}</b> apart · altitude <b>${f(r.median_altitude_diff_ft, " ft")}</b></span>
-      <span>callsign different: <b>${r.callsign_differs}</b></span>
-    </div></div>`).join("")}</div>`;
+  C.data = await api("/api/scope?hours=24");
+  initCovMap();
+  drawCells();
+  if (!C.fitted && C.data.scope.length) { covFit(false); C.fitted = true; }
+  covPanel();
 }
 
 // ---------------------------------------------------------------- data and routing
