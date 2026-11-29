@@ -30,6 +30,7 @@ def build_provider(
             collection=settings.fr24_collection,
             daily_credit_cap=settings.fr24_daily_credit_cap,
             interval_minutes=settings.fr24_interval_minutes,
+            positions_detail=settings.fr24_positions_detail,
         )
     raise ValueError(
         f"Provedor '{settings.provider}' não implementado. Use simulator ou flightradar24."

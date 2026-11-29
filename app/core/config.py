@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # Most flights FR24 returns per airline in a live positions call (FR24 sends 20 when no
     # limit is given; its maximum is 30000). Each flight costs 8 credits per cycle.
     fr24_max_flights_per_airline: int = 30000
+    # Live positions of the full search: "light" (6 credits per flight: position, callsign,
+    # squawk; origin, destination and aircraft come from one flight summary light per new
+    # flight) or "full" (8 credits: also FR24's current destination on every cycle).
+    fr24_positions_detail: Literal["light", "full"] = "light"
     # Credits in the FR24 plan per month (Explorer account shows 60,000), for the dashboard meter.
     fr24_monthly_allowance: int = 60000
     aeroapi_key: SecretStr | None = None

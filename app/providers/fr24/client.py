@@ -151,15 +151,21 @@ class FR24Client:
             self._call_times.popleft()
         self._call_times.append(now)
 
-    def live_positions(self, operating_as: list[str]) -> list[dict]:
+    def live_positions(self, operating_as: list[str], detail: str = "full") -> list[dict]:
         """One call per airline: with several airlines in one call, FR24 returned only part
         of the flights. Same credits: FR24 charges per flight.
 
-        ``limit`` is always sent: without it FR24 returns 20 flights at most."""
+        ``limit`` is always sent: without it FR24 returns 20 flights at most.
+        ``detail`` "light" (6 credits per flight) has no airline field: each row is tagged with
+        the airline asked for, which the operating_as filter guarantees (also done when the
+        full answer leaves operating_as empty)."""
         rows: list[dict] = []
         for airline in operating_as:
             params = {"operating_as": airline, "limit": self.positions_limit}
-            rows.extend(self._get("/live/flight-positions/full", params))
+            for row in self._get(f"/live/flight-positions/{detail}", params):
+                if not row.get("operating_as"):
+                    row["operating_as"] = airline
+                rows.append(row)
         return rows
 
     def _batched(self, path: str, name: str, values: list[str]) -> list[dict]:
