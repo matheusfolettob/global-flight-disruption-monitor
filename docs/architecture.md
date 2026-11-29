@@ -64,6 +64,24 @@ The rule (B11): **no alert is opened on information from a weak source alone.**
 Every cycle stores its route checks (`cycles.route_checks`: checked, corrected, held), and the
 dashboard footer shows the last 24 hours.
 
+## Coverage scope (B13)
+
+```mermaid
+flowchart LR
+    R[Routes of the monitored airlines] --> P[Planned cells]
+    O[Monitored flights seen, 7 days] --> Q[Observed cells]
+    P --> S{At least 10 routes<br/>or 3 flights a day?}
+    Q --> S
+    S -- yes --> C[Cell in scope]
+    S -- no --> N[Ignored: nobody we monitor flies there]
+    C --> K[Every cycle, free: OpenSky aircraft high/low,<br/>monitored lost and found]
+    K --> T[Phase 2: test suspicious cells with Wingbits]
+```
+
+Tables: `cells` (scope, rebuilt hourly), `cell_flights` (monitored flight per cell, day and
+source), `cell_hours` (OpenSky counts and lost/found per cell and hour; kept 14 days).
+`GET /api/scope?hours=24` returns it.
+
 ## Steps
 
 | Step | Runs | Source | Produces |

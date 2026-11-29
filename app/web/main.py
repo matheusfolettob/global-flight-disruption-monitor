@@ -9,6 +9,7 @@ Endpoints
 - GET /api/events/{id}      one alert: evidence, history, airports and track
 - GET /api/flights/{id}/track   recent live positions of one flight
 - GET /api/coverage?hours=1     OpenSky x Wingbits per region
+- GET /api/scope?hours=24       coverage grid: cells in scope and what each source saw
 - GET /health               the app and the database answer
 """
 
@@ -25,7 +26,15 @@ from app.flows.verify import VERIFIED_SOURCES
 from app.sources.factory import build_sources
 from app.storage import repo
 from app.storage.db import session_scope
-from app.storage.tables import AirportRow, CycleRow, EventRow, FlightRow, PositionRow
+from app.storage.tables import (
+    AirportRow,
+    CellFlightRow,
+    CellHourRow,
+    CycleRow,
+    EventRow,
+    FlightRow,
+    PositionRow,
+)
 
 STATIC = Path(__file__).parent / "static"
 LIVE_MINUTES = 10
@@ -290,6 +299,60 @@ def coverage_by_region(hours: int = 1):
             **{m: round(sum(a[m]) / len(a[m]), 2) if a[m] else None for m in medians},
         })  # fmt: skip
     return {"hours": hours, "wingbits_requests": requests, "regions": out}
+
+
+@app.get("/api/scope")
+def coverage_scope(hours: int = 24):
+    """B13: cells where the monitored airlines fly, with what OpenSky and Wingbits saw there."""
+    from app.coverage import grid
+
+    now = datetime.now(UTC)
+    since = now - timedelta(hours=min(max(hours, 1), 336))
+    with session_scope() as s:
+        cells = repo.scope_cells(s)
+        names = {a.icao: a.iata or a.icao for a in s.scalars(select(AirportRow))}
+        hours_rows = s.execute(
+            select(CellHourRow.cell, func.sum(CellHourRow.opensky_all),
+                   func.sum(CellHourRow.opensky_low), func.sum(CellHourRow.lost),
+                   func.sum(CellHourRow.lost_low), func.sum(CellHourRow.found),
+                   func.count()).where(CellHourRow.hour >= since).group_by(CellHourRow.cell)
+        ).all()  # fmt: skip
+        by_hour = {r[0]: r[1:] for r in hours_rows}
+        flights: dict[str, dict] = {}
+        for r in s.scalars(select(CellFlightRow).where(CellFlightRow.day >= since.date())):
+            f = flights.setdefault(
+                r.cell, {"only_opensky": 0, "only_wingbits": 0, "both": 0, "low": 0}
+            )
+            f[
+                "both"
+                if r.opensky and r.wingbits
+                else "only_opensky"
+                if r.opensky
+                else "only_wingbits"
+            ] += 1
+            f["low"] += r.low
+        out = []
+        for c in cells:
+            lamin, lomin, lamax, lomax = grid.bounds(c.cell)
+            h = by_hour.get(c.cell, (0, 0, 0, 0, 0, 0))
+            n_hours = h[5] or 1
+            out.append({
+                "cell": c.cell, "bounds": [lamin, lomin, lamax, lomax], "reason": c.reason,
+                "planned_routes": c.planned_routes, "observed_per_day": c.observed_per_day,
+                "airports": [names.get(a, a) for a in c.airports.split(",") if a],
+                "airlines": [a for a in c.airlines.split(",") if a],
+                "opensky_per_snapshot": round((h[0] or 0) / (n_hours * 30), 1),
+                "opensky_low_per_snapshot": round((h[1] or 0) / (n_hours * 30), 1),
+                "lost": h[2] or 0, "lost_low": h[3] or 0, "found": h[4] or 0,
+                "monitored_flights": flights.get(c.cell, {"only_opensky": 0, "only_wingbits": 0,
+                                                          "both": 0, "low": 0}),
+            })  # fmt: skip
+        reasons = {}
+        for c in cells:
+            reasons[c.reason] = reasons.get(c.reason, 0) + 1
+        return {"hours": hours, "cells": len(cells), "by_reason": reasons,
+                "updated_at": _iso(max((c.updated_at for c in cells), default=None)),
+                "scope": out}  # fmt: skip
 
 
 @app.get("/")

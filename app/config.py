@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # Area searched for positions; split into boxes no larger than the plan allows.
     wingbits_bbox: str = "27,-19,62,33"
     wingbits_regions: str = ""
+    scope_min_routes: int = 10
+    """B13: a cell is in scope with at least this many routes of the airlines crossing it..."""
+    scope_min_flights_per_day: float = 3
+    """...or with at least this many different monitored flights seen there per day."""
     """Override region intervals in minutes, e.g. 'Nordeste:10,Norte:0' (B12)."""
 
     # Routes file (Virtual Radar Server standing data), downloaded once a day
