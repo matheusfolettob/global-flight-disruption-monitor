@@ -49,7 +49,11 @@ def test_dashboard_endpoints(env, api, monkeypatch):  # noqa: F811
     assert spend["opensky"]["used"] > 0 and spend["opensky"]["configured"]
     live = client.get("/api/live").json()
     assert live[0]["callsign"] == "VLG2001" and live[0]["origin"] == "MAD"
-    assert live[0]["event"] == "possible"
+    assert live[0]["event"] == "possible" and live[0]["event_id"]
+    assert live[0]["origin_ap"]["lat"] is not None
+    track = client.get(f"/api/flights/{live[0]['flight_id']}/track").json()
+    assert len(track) > 5 and {"lat", "lon", "at"} <= set(track[0])
+    assert client.get("/api/flights/999/track").status_code == 404
     events = client.get("/api/events").json()
     e = events[0]
     assert (e["origin"], e["planned"], e["airport"], e["basis"]) == (
@@ -64,8 +68,13 @@ def test_dashboard_endpoints(env, api, monkeypatch):  # noqa: F811
     assert client.get("/api/events?status=recent").status_code == 200
     assert client.get("/api/events?status=bad").status_code == 400
     assert client.get("/api/events/999").status_code == 404
+    assert e["candidate_ap"]["iata"] == "ZAZ"
     page = client.get("/")
     assert page.status_code == 200 and "Flight Disruption Monitor" in page.text
+    for asset in ("/static/app.js", "/static/style.css", "/static/vendor/d3.min.js"):
+        assert client.get(asset).status_code == 200
+    world = client.get("/static/world.json").json()
+    assert world["type"] == "FeatureCollection" and len(world["features"]) > 100
 
 
 def test_empty_database(env):  # noqa: F811
