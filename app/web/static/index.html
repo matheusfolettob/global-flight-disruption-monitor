@@ -68,6 +68,8 @@ section.sources h2{font:700 20px/1 "Barlow Condensed",sans-serif;margin:6px 0 10
 .errors{color:var(--mag);font-size:13px;margin-top:8px}
 .plane{color:var(--blue)}.plane.possible{color:var(--orange)}.plane.confirmed,.plane.landed{color:var(--mag)}
 .leaflet-tooltip{font:14px Barlow,sans-serif}
+.basemap{filter:grayscale(.85) contrast(.9) brightness(1.05)}
+@media(prefers-color-scheme:dark){.basemap{filter:grayscale(1) invert(1) contrast(.85) brightness(.9)}}
 @media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}aside{max-height:none}#map{height:55vh}.src{grid-template-columns:6em minmax(0,1fr) max-content}}
 </style>
 </head>
@@ -104,7 +106,7 @@ const hasMap=typeof L!=='undefined';
 let map=null,planes=null,focus=null;
 if(hasMap){
   map=L.map('map',{worldCopyJump:true}).setView([41,2],5);
-  L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,{attribution:'© OpenStreetMap, © CARTO',maxZoom:12}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',maxZoom:12,className:'basemap'}).addTo(map);
   planes=L.layerGroup().addTo(map); focus=L.layerGroup().addTo(map);
 }else{$('map').innerHTML='<div class="empty" style="margin:20px">Map unavailable: the map library did not load. Alerts and sources still update.</div>'}
 let tab='open', openId=null, fitted=false;
