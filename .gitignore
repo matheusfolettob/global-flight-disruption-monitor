@@ -17,3 +17,7 @@ htmlcov/
 # macOS
 .DS_Store
 runs/
+
+# Build output
+build/
+dist/
