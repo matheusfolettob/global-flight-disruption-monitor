@@ -70,6 +70,7 @@ def summary(session: SessionDep) -> Summary:
     result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
     result.fr24_credits_note = fr24_credits_note(settings, session)
     result.collection_method = active_method
+    result.next_cycle_at, result.next_follow_up_at = runtime.schedule(session)
     if runtime.opensky_configured(settings):
         remaining, at = runtime.opensky_remaining(session)
         result.opensky_credits_remaining = remaining

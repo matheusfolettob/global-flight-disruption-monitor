@@ -269,3 +269,28 @@ def save_airline_status(session: Session, searched: list[str], counts: dict[str,
     for icao in searched:
         status[icao] = {"searched_at": at.isoformat(), "flights": counts.get(icao, 0)}
     set_value(session, AIRLINE_STATUS, json.dumps(status))
+
+
+SCHEDULE = "schedule"
+
+
+def save_schedule(
+    session: Session, next_cycle_at: datetime, next_follow_up_at: datetime | None
+) -> None:
+    """Next full cycle and next 1-minute follow-up (None: no flight to follow), from the worker."""
+    value = {
+        "next_cycle_at": next_cycle_at.isoformat(),
+        "next_follow_up_at": next_follow_up_at.isoformat() if next_follow_up_at else None,
+    }
+    set_value(session, SCHEDULE, json.dumps(value))
+
+
+def schedule(session: Session) -> tuple[datetime | None, datetime | None]:
+    value = get_value(session, SCHEDULE)
+    if not value:
+        return None, None
+    data = json.loads(value)
+    return tuple(
+        datetime.fromisoformat(data[k]) if data.get(k) else None
+        for k in ("next_cycle_at", "next_follow_up_at")
+    )

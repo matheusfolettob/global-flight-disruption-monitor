@@ -49,6 +49,10 @@ class Summary(BaseModel):
     """Estimated FR24 credits of the last full cycle: the sum of all its calls."""
     credits_last_hour: int | None = None
     """Estimated FR24 credits of every cycle in the last hour, 1-minute follow-ups included."""
+    next_cycle_at: datetime | None = None
+    """When the worker runs the next full cycle (UTC); in the past: on the next 1-minute tick."""
+    next_follow_up_at: datetime | None = None
+    """Next 1-minute follow-up of flights in possible/confirmed diversion; None when none."""
     opensky_credits_remaining: int | None = None
     """OpenSky credits left today (X-Rate-Limit-Remaining of the last call); None if unknown."""
     opensky_daily_credits: int | None = None

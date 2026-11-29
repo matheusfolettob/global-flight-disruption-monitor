@@ -311,6 +311,12 @@ def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(cli
     assert body["fr24_credits_24h"] == 138 + 160  # FR24's number lags: our spend added
     assert body["fr24_credits_24h"] > before["fr24_credits_24h"]
 
+    runtime.save_schedule(session, now + timedelta(minutes=10), None)
+    session.commit()
+    body = client.get("/summary").json()
+    assert datetime.fromisoformat(body["next_cycle_at"]) == now + timedelta(minutes=10)
+    assert body["next_follow_up_at"] is None
+
     # Turned off: Azul leaves the count.
     client.patch("/airlines/AZU", json={"enabled": False})
     assert client.get("/summary").json()["flights_tracked"] == 1
@@ -318,6 +324,7 @@ def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(cli
 
     session.delete(run)
     runtime.set_value(session, runtime.AIRLINE_STATUS, "{}")
+    runtime.set_value(session, runtime.SCHEDULE, "")
     runtime.save_airlines(session, [{"icao": "VLG", "enabled": True}])
     session.commit()
     client.put("/collection-method", json={"method": "simulator"})

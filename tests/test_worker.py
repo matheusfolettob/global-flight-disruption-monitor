@@ -94,3 +94,42 @@ def test_airline_turned_on_gets_an_extra_search_only_if_not_searched_recently(mo
     assert seen == {"extra": ["IBE"], "label": "fr24-extra"}  # VLG was searched 5 min ago
     assert saved == {"searched": ["IBE"]}
     assert worker.extra_tick(Session(), "hybrid", NOW, 15, ["VLG", "IBE"]) is None
+
+
+def test_next_cycle_and_follow_up_times_are_saved_for_the_countdown(monkeypatch):
+    import app.ingestion.worker as w
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+    saved = {}
+
+    class Session:
+        def commit(self):
+            saved["committed"] = True
+
+        def rollback(self):
+            pass
+
+    class Fake:
+        code = "flightradar24"
+
+    worker.providers["flightradar24"] = Fake()
+    monkeypatch.setattr(
+        w.runtime, "save_schedule", lambda s, c, f: saved.update(cycle=c, follow_up=f)
+    )
+    suspects: set = set()
+    monkeypatch.setattr(w, "open_event_external_ids", lambda s, code, states=None: suspects)
+
+    worker.last_method, worker.last_cycle_at = "fr24", NOW
+    worker.save_schedule(Session(), "fr24", 15, NOW + timedelta(minutes=3))
+    assert saved["cycle"] == NOW + timedelta(minutes=15)
+    assert saved["follow_up"] is None  # no flight in possible/confirmed
+
+    suspects.add("abc")
+    worker.last_fast_at = NOW + timedelta(minutes=3)
+    worker.save_schedule(Session(), "fr24", 15, NOW + timedelta(minutes=3))
+    assert saved["follow_up"] == NOW + timedelta(minutes=4)
+
+    # Method just switched: the next tick runs it.
+    worker.save_schedule(Session(), "simulator", 1, NOW + timedelta(minutes=3))
+    assert saved["cycle"] == NOW + timedelta(minutes=4)
+    assert saved["follow_up"] is None

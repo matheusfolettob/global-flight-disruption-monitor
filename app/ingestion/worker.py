@@ -123,6 +123,7 @@ class Worker:
     def tick(self, now: datetime | None = None) -> CycleResult | None:
         now = now or datetime.now(UTC)
         session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
+        method = interval = None
         try:
             method = runtime.active_method(session, self.settings)
             interval = runtime.interval_minutes(session, self.settings, method)
@@ -160,7 +161,33 @@ class Worker:
             logger.exception("Ciclo falhou")
             return None
         finally:
+            if method is not None:
+                self.save_schedule(session, method, interval, now)
             session.close()
+
+    def save_schedule(self, session, method: str, interval: int, now: datetime) -> None:
+        """When the next full cycle and the next 1-minute follow-up run, for the dashboard's
+        countdown (the API runs in another process and cannot read the scheduler)."""
+        try:
+            if method == self.last_method and self.last_cycle_at is not None:
+                next_cycle = self.last_cycle_at + timedelta(minutes=interval)
+            else:  # just switched: the next tick runs it
+                next_cycle = now + timedelta(minutes=TICK_MINUTES)
+            next_follow_up = None
+            fast = self.settings.fr24_fast_interval_minutes
+            provider = self.providers.get("flightradar24")
+            if method == runtime.FR24 and fast > 0 and provider is not None:
+                suspects = open_event_external_ids(
+                    session, provider.code, ["possible", "confirmed"]
+                )
+                if suspects:
+                    next_follow_up = (self.last_fast_at or now) + timedelta(minutes=fast)
+                    next_follow_up = max(next_follow_up, now + timedelta(minutes=TICK_MINUTES))
+            runtime.save_schedule(session, next_cycle, next_follow_up)
+            session.commit()
+        except Exception:  # the countdown never breaks a cycle
+            session.rollback()
+            logger.exception("Could not save the next cycle time")
 
     def extra_tick(
         self, session, method: str, now: datetime, interval: int, airlines: list[str]
