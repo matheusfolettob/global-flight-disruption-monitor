@@ -90,3 +90,16 @@ scripts/check.sh        # lint + tests, no network
 python -m app.check     # which sources the .env configures; no network
 docker compose build    # image for local and cloud
 ```
+
+## Route book — `app/sources/routebook.py`
+
+| Method | Request | Returns | Cost |
+| --- | --- | --- | --- |
+| `download(url)` | `GET routes.csv.gz` (public file, once a day) | file text | free |
+| `parse(text, airlines)` | local | `{callsign: RouteRow}` for the monitored airlines | free |
+| `RouteBook.lookup(callsign, lat, lon)` | local | `Route` on the leg the aircraft is on, `plausible` when within 150 nm of extra distance | free |
+| `RouteBook.routes([(callsign, lat, lon)])` | local | `{callsign: Route}` (same shape the flow uses) | free |
+
+Stored in the `routes` table by `python -m app.storage.routes` (docker-compose runs it on
+start). The adsb.lol `routeset` method stays in the client but is not used: on 2026-11-29 it
+answered 201 with an empty body, also to a plain `curl`.

@@ -6,7 +6,15 @@ from datetime import UTC, datetime
 from app import first_run
 from app.config import Settings
 from app.sources.factory import build_sources
+from app.sources.models import Airport
+from app.sources.routebook import RouteBook, parse
 from tests.test_opensky import TOKEN_PATH, VECTOR
+
+BOOK = RouteBook(
+    parse("VLG24CL,VLG,24CL,VLG,LEBL-LEMD\n", ["VLG"]),
+    {"LEBL": Airport("LEBL", "BCN", None, 41.297, 2.078),
+     "LEMD": Airport("LEMD", "MAD", None, 40.472, -3.561)},
+)  # fmt: skip
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
 ROW = {"h": "3443d1", "la": 41.3, "lo": 2.08, "f": "VLG24CL", "og": False,
@@ -39,8 +47,6 @@ def fake(api):
              "2000", False, 0]  # fmt: skip
     api.add("GET", "/api/states/all", {"states": [VECTOR, other]},
             headers={"X-Rate-Limit-Remaining": "3996"})  # fmt: skip
-    api.add("POST", "/api/0/routeset", [{"callsign": "VLG24CL", "airline_code": "VLG",
-            "number": "1234", "airport_codes": "LEBL-LEMD", "plausible": 1}])  # fmt: skip
     api.add("GET", "/api/usage", {"data": [{"endpoint": "x", "credits": 12}]})
     api.add("GET", "/api/flight-summary/light", {"data": [{"fr24_id": "z", "callsign": "VLG7Q",
             "orig_icao": "LEMD", "dest_icao": "LEPA", "flight_ended": False}]})  # fmt: skip
@@ -50,7 +56,7 @@ def fake(api):
 def test_full_pass_answers_the_open_questions(api, tmp_path):
     fake(api)
     st = settings()
-    report = first_run.run(st, build_sources(st, transport=api.transport), NOW)
+    report = first_run.run(st, build_sources(st, transport=api.transport), NOW, BOOK)
     a = report.answers
     assert a["wingbits_max_area_nm"] == 250 and a["wingbits_batch_counts_as"] == "1 request"
     assert a["monitored_seen"] == {"opensky_world": 2, "wingbits_two_areas": 1}
@@ -63,25 +69,24 @@ def test_full_pass_answers_the_open_questions(api, tmp_path):
     text = saved.read_text()
     assert "secret-token" not in text and "[removed]" in text  # token never stored
     data = json.loads(text)
-    assert any(e["request"]["path"] == "/api/0/routeset" for e in data["exchanges"])
+    assert any(e["request"]["path"] == "/states/all" for e in data["exchanges"])
 
 
 def test_a_failing_source_does_not_stop_the_run(api):
     fake(api)
     api.routes[("GET", "/api/states/all")] = [(500, None, {})]
     st = settings()
-    report = first_run.run(st, build_sources(st, transport=api.transport), NOW)
+    report = first_run.run(st, build_sources(st, transport=api.transport), NOW, BOOK)
     assert "server error" in report.steps["opensky"]["error"]
     assert report.steps["aeroapi"]["key"] == "accepted"
 
 
 def test_missing_keys_are_skipped(api):
-    api.add("POST", "/api/0/routeset", [])
     st = Settings(_env_file=None)
-    report = first_run.run(st, build_sources(st, transport=api.transport), NOW)
+    report = first_run.run(st, build_sources(st, transport=api.transport), NOW, BOOK)
     assert report.steps["wingbits"]["skipped"].startswith("no ")
     assert report.steps["fr24"]["skipped"].startswith("no ")
-    assert not any(r.url.path != "/api/0/routeset" for r in api.requests)
+    assert api.requests == []
 
 
 def test_nothing_is_called_without_confirmation(monkeypatch, capsys):

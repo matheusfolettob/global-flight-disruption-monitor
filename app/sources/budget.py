@@ -31,11 +31,17 @@ def _period_key(period: Period, now: datetime) -> str:
 class Bucket:
     source: str
     unit: str  # "credits", "requests" or "usd"
-    limit: float
+    nominal: float
     period: Period
     reserve: float = 0
     used: float = 0
     key: str = ""
+    overrides: dict[str, float] = field(default_factory=dict)
+    """One-off limits for a given day or month key, e.g. {"2026-11-29": 7300}."""
+
+    @property
+    def limit(self) -> float:
+        return self.overrides.get(self.key, self.nominal)
 
     @property
     def available(self) -> float:
@@ -48,9 +54,15 @@ class Budget:
     buckets: dict[str, Bucket] = field(default_factory=dict)
 
     def add(
-        self, source: str, unit: str, limit: float, period: Period, reserve: float = 0
+        self,
+        source: str,
+        unit: str,
+        limit: float,
+        period: Period,
+        reserve: float = 0,
+        overrides: dict[str, float] | None = None,
     ) -> Bucket:
-        bucket = Bucket(source, unit, limit, period, reserve)
+        bucket = Bucket(source, unit, limit, period, reserve, overrides=dict(overrides or {}))
         bucket.key = _period_key(period, self.clock())
         self.buckets[source] = bucket
         return bucket

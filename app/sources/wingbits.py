@@ -16,9 +16,10 @@ Calls
 - ``GET /v1/flights/details/{icao24}`` and ``POST /v1/flights/details`` (up to 100):
   registration, type and operator.
 
-To confirm on the first live call (not stated in the docs): whether a batch counts as one
-request or one per area (we charge one per area until /usage says otherwise), and whether
-``{id}`` in /flights/{id} is the ICAO hex (assumed).
+Confirmed on the first real run (2026-11-29): a batch of areas counts as one request; the
+participant plan allows 150 nm per query and 12 requests a minute. Still assumed: ``{id}``
+in /flights/{id} is the ICAO hex. With 150 nm areas Wingbits cannot cover Europe every
+2 minutes within 30,000 requests a month: it follows suspected flights, OpenSky covers the map.
 """
 
 import math
@@ -175,9 +176,9 @@ class WingbitsClient:
         out: dict[str, list[AircraftState]] = {}
         for i in range(0, len(areas), AREAS_PER_BATCH):
             chunk = areas[i : i + AREAS_PER_BATCH]
-            self.budget.check(SOURCE, len(chunk))
+            self.budget.check(SOURCE, 1)
             body = self._http.post("/v1/flights", json=chunk)
-            self.budget.charge(SOURCE, len(chunk))
+            self.budget.charge(SOURCE, 1)  # one request per batch, confirmed on 2026-11-29
             for item in body or []:
                 states = [s for s in (state_from(r) for r in item.get("data") or []) if s]
                 out[item.get("alias", "")] = states

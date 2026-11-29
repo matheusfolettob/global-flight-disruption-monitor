@@ -16,11 +16,11 @@ services:
       interval: 5s
       retries: 10
 
-  # Runs once on every start: applies the migrations and loads the airports.
+  # Runs once on every start: migrations, airports and the routes of the monitored airlines.
   migrate:
     build: .
     env_file: .env
-    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports"]
+    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports && python -m app.storage.routes"]
     depends_on:
       db:
         condition: service_healthy

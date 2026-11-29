@@ -8,7 +8,15 @@ from sqlalchemy.orm import Session
 from app.detection.models import Basis, Closure, Event, Evidence, Kind, State
 from app.sources.budget import Budget
 from app.sources.models import AircraftState, Airport, Route
-from app.storage.tables import AirportRow, EventRow, FlightRow, PositionRow, SourceUsageRow
+from app.sources.routebook import RouteBook, RouteRow
+from app.storage.tables import (
+    AirportRow,
+    EventRow,
+    FlightRow,
+    PositionRow,
+    RouteRowTable,
+    SourceUsageRow,
+)
 
 
 def utc(dt: datetime | None) -> datetime | None:
@@ -24,6 +32,23 @@ def utc(dt: datetime | None) -> datetime | None:
 def airports(session: Session) -> dict[str, Airport]:
     rows = session.scalars(select(AirportRow))
     return {r.icao: Airport(r.icao, r.iata, r.name, r.latitude, r.longitude) for r in rows}
+
+
+# --- route book ---------------------------------------------------------------------------
+
+
+def route_book(session: Session) -> RouteBook:
+    rows = {
+        r.callsign: RouteRow(
+            r.callsign, r.airline_icao, r.number, tuple(r.airport_codes.split("-"))
+        )
+        for r in session.scalars(select(RouteRowTable))
+    }
+    return RouteBook(rows, airports(session))
+
+
+def routes_loaded_at(session: Session) -> datetime | None:
+    return utc(session.scalar(select(func.max(RouteRowTable.loaded_at))))
 
 
 # --- flights -----------------------------------------------------------------------------

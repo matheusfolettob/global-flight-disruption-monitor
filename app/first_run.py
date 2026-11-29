@@ -10,7 +10,9 @@ shape of every response (shortened, no secrets) so the open questions get real a
 
 1. Wingbits: largest area per query, and whether a batch of areas counts as one request.
 2. OpenSky vs Wingbits: how many monitored aircraft each sees.
-3. adsb.lol: the real routeset fields and how many flights have a route.
+3. Route book (daily routes file, free): how many monitored flights have a route and how
+   many fit the aircraft's position. (The adsb.lol routeset API answered empty on the first
+   run and was replaced by this file.)
 """
 
 import argparse
@@ -21,9 +23,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.config import Settings, get_settings
+from app.sources import routebook
 from app.sources.convert import callsign_matches
 from app.sources.factory import Sources, build_sources
 from app.sources.http import SourceError
+from app.sources.models import Airport
+from app.sources.routebook import RouteBook
 
 AREAS = [("bcn", 41.30, 2.10), ("mad", 40.50, -3.60)]
 DEFAULT_SIDE_NM = 300
@@ -33,7 +38,7 @@ PLAN = [
     ("Wingbits", "GET /v1/account/usage", "free"),
     ("Wingbits", "POST /v1/flights, 2 areas (Barcelona, Madrid) + usage again", "1-2 requests"),
     ("OpenSky", "token + GET /api/states/all, whole world", "4 credits"),
-    ("adsb.lol", "POST /api/0/routeset for the callsigns seen", "free"),
+    ("Routes", "download routes file + airports (public files), look up callsigns", "free"),
     (
         "FR24",
         f"GET /api/usage + summary of up to {MAX_FR24_LOOKUPS} flights without a route",
@@ -74,7 +79,28 @@ def _guard(report: Report, name: str, fn) -> None:
         print(f"  ! {name}: {exc}")
 
 
-def run(settings: Settings, sources: Sources, now: datetime | None = None) -> Report:
+def load_book(settings: Settings) -> RouteBook:
+    """Routes file and OurAirports, downloaded now; both public, no key, no quota."""
+    import httpx
+
+    from app.storage.airports import CSV_URL
+    from app.storage.airports import parse as parse_airports
+
+    text = httpx.get(CSV_URL, timeout=60, follow_redirects=True).text
+    airports = {
+        a.icao: Airport(a.icao, a.iata, a.name, a.latitude, a.longitude)
+        for a in parse_airports(text)
+    }
+    return RouteBook(routebook.parse(routebook.download(settings.routes_url), settings.airlines),
+                     airports)  # fmt: skip
+
+
+def run(
+    settings: Settings,
+    sources: Sources,
+    now: datetime | None = None,
+    book: RouteBook | None = None,
+) -> Report:
     now = now or datetime.now(UTC)
     airlines = settings.airlines
     report = Report(started_at=now.isoformat(), airlines=airlines)
@@ -135,20 +161,21 @@ def run(settings: Settings, sources: Sources, now: datetime | None = None) -> Re
     )
     report.answers.setdefault("monitored_seen", {})["wingbits_two_areas"] = wb_seen
 
-    # 4. adsb.lol routes
+    # 4. Route book
     routes = {}
-
-    def adsblol() -> None:
-        nonlocal routes
-        planes = [(cs, la, lo) for cs, (la, lo) in list(seen.items())[:100]]
-        routes = sources.adsblol.routes(planes) if planes else {}
+    try:
+        book = book or load_book(settings)
+        planes = [(cs, la, lo) for cs, (la, lo) in seen.items()]
+        routes = book.routes(planes)
         plausible = sum(1 for r in routes.values() if r.plausible)
-        report.step("adsblol", asked=len(planes), with_route=len(routes), plausible=plausible,
+        report.step("routes", file_routes=len(book), asked=len(planes), with_route=len(routes),
+                    plausible=plausible,
                     examples={cs: f"{r.origin.icao}-{r.destination.icao}"
                               for cs, r in list(routes.items())[:5]})  # fmt: skip
         report.answers["routes_found"] = f"{len(routes)} of {len(planes)} ({plausible} plausible)"
-
-    _guard(report, "adsblol", adsblol)
+    except Exception as exc:  # a download problem must not stop the run
+        report.step("routes", error=str(exc))
+        print(f"  ! routes: {exc}")
 
     # 5. FR24
     if sources.fr24 is None:
@@ -210,7 +237,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"First real run · airlines {', '.join(settings.airlines)}\n")
     for src, call, cost in PLAN:
         key = src.lower().replace(".", "")
-        mark = "" if key in configured else "   (skipped: no key)"
+        needs_key = key not in {"routes"}
+        mark = "   (skipped: no key)" if needs_key and key not in configured else ""
         print(f"  {src:<9} {call:<62} {cost}{mark}")
     if not args.yes:
         answer = input("\nMake these calls now? [y/N] ").strip().lower()

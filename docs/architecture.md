@@ -15,7 +15,7 @@ that are already suspected of a diversion.
 flowchart TD
     subgraph S[External sources]
         OS[OpenSky + Wingbits<br/>positions, free]
-        RT[Routes<br/>adsb.lol, FR24 if missing]
+        RT[Routes<br/>daily routes file, FR24 if missing]
         CF[FR24 + AeroAPI + Wingbits path<br/>suspects only]
     end
 
@@ -43,7 +43,7 @@ flowchart TD
 | Step | Runs | Source | Produces |
 | --- | --- | --- | --- |
 | Collect positions | every 2 min | OpenSky (whole world, 4 credits) and/or Wingbits | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
-| Identify the flight | once per flight | adsb.lol routes (free); FR24 flight summary light (1 credit) when missing | flight record: callsign, airline, flight number, origin, planned destination, route source |
+| Identify the flight | once per flight | daily routes file, looked up locally (free); FR24 flight summary light (1 credit) when missing or implausible | flight record: callsign, airline, flight number, origin, planned destination, route source |
 | Detect | every new position | internal rules | nothing, or a **Possible** event with estimated airport, confidence and evidence |
 | Confirm | Possible events only | FR24 `dest_icao_actual`, AeroAPI `diverted`, Wingbits path, aircraft on the ground at another airport | **Confirmed** or dismissed |
 | Close | per event | FR24 landing time | closed 30 min after landing, or 3 h after the last data |
@@ -63,14 +63,14 @@ flowchart TD
 | --- | --- | --- |
 | OpenSky | world snapshot every 2 min (2,880 of 4,000 daily credits) | free |
 | Wingbits | participant plan, 30,000 requests | free |
-| adsb.lol | routes | free |
+| Routes file | planned routes, downloaded once a day | free |
 | Flightradar24 Explorer | suspects and missing routes | US$ 9 |
 | AeroAPI Personal | suspects only, capped at US$ 4.50 | free tier |
 
 ## Open questions
 
-- Wingbits: maximum area per query (`features.geoQueryMaxNm` in `/v1/account/usage`) and
-  whether a batch of areas counts as one request. Decides primary vs backup position source.
+- ~~Wingbits area and batch counting~~ answered on the first real run: 150 nm per query, a
+  batch counts as one request. OpenSky is the primary position source (decision B8).
 - When FR24 fills `dest_icao_actual` in a real diversion: during the flight or after landing.
-- Quality of adsb.lol routes for the monitored airlines.
+- Quality of the routes file for each airline (Vueling: 10,729 routes; first callsigns checked matched).
 - First version: Vueling only, or all monitored airlines.
