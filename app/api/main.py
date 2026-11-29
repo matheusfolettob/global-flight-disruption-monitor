@@ -70,6 +70,12 @@ def _method_options(session, settings) -> list[CollectionMethodOption]:
     fr24_every = runtime.interval_minutes(session, settings, runtime.FR24)
     sim_every = runtime.interval_minutes(session, settings, runtime.SIMULATOR)
     fr24_day = runtime.fr24_credits_per_day(fr24_every)
+
+    def fr24_per_hour(flights: int) -> int:
+        return flights * runtime.FR24_FULL_CREDITS_PER_FLIGHT * 60 // fr24_every
+
+    fast_every = settings.fr24_fast_interval_minutes
+    fast_per_hour = runtime.FR24_FOLLOW_UP_CREDITS * 60 // fast_every if fast_every else 0
     cap = settings.fr24_daily_credit_cap or None
     cap_text = (
         f" Collection pauses at the daily cap of {cap:,}"
@@ -82,11 +88,14 @@ def _method_options(session, settings) -> list[CollectionMethodOption]:
         (
             runtime.FR24,
             "Flightradar24 only",
-            f"Every {fr24_every} min, Flightradar24 flight summary for every Vueling flight in "
-            f"the air. Planes move on the map every {fr24_every} min.",
-            "About 1 FR24 credit per flight in the air per cycle, and 2 for the last read "
-            f"after it lands (FR24 bills ended flights as historical): about {fr24_day:,} a day "
-            f"with {runtime.TYPICAL_FLIGHTS_IN_AIR} Vueling flights in the air.{cap_text}",
+            f"Full search every {fr24_every} min: live position of every Vueling flight in the "
+            "air, so every plane is on the map and diversions are detected in flight. A flight "
+            "with a possible or confirmed diversion is read again every "
+            f"{settings.fr24_fast_interval_minutes} min until it lands.",
+            f"About {runtime.FR24_FULL_CREDITS_PER_FLIGHT} FR24 credits per flight in the air "
+            f"per cycle: about {fr24_per_hour(20):,}/h with 20 flights in the air (night), "
+            f"{fr24_per_hour(100):,}/h with 100 (day). Plus about "
+            f"{fast_per_hour:,}/h for each flight being followed every minute.{cap_text}",
             fr24_every,
             fr24_day,
         ),

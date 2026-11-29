@@ -23,3 +23,34 @@ def test_simulator_uses_polling_interval_and_a_switch_runs_at_once():
     assert worker.due("simulator", NOW + timedelta(minutes=1), 1)
     # Switching method in the dashboard runs the new method on the next tick.
     assert worker.due("fr24", NOW + timedelta(seconds=30), 15)
+
+
+def test_follow_up_every_minute_only_for_flights_in_possible_or_confirmed(monkeypatch):
+    import app.ingestion.worker as w
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+
+    class Fake:
+        code = "flightradar24"
+        fast_ids: set = set()
+
+    provider = Fake()
+    worker.providers["flightradar24"] = provider
+    seen = {}
+
+    def fake_ids(session, code, states=None):
+        seen["states"] = states
+        return {"abc"}
+
+    def fake_cycle(session, prov, now, settings):
+        seen["ids"] = set(prov.fast_ids)
+        seen["label"] = settings.run_label
+        return "ran"
+
+    monkeypatch.setattr(w, "open_event_external_ids", fake_ids)
+    monkeypatch.setattr(w, "run_cycle", fake_cycle)
+    assert worker.fast_tick(None, "fr24", NOW) == "ran"
+    assert seen == {"states": ["possible", "confirmed"], "ids": {"abc"}, "label": "fr24-follow-up"}
+    assert provider.fast_ids == set()
+    assert worker.fast_tick(None, "fr24", NOW + timedelta(seconds=20)) is None  # not a minute yet
+    assert worker.fast_tick(None, "hybrid", NOW + timedelta(minutes=2)) is None

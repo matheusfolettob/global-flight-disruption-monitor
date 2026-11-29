@@ -73,6 +73,15 @@ def recorded(calls):
         path = request.url.path
         if path.endswith("/live/flight-positions/full"):
             return httpx.Response(200, json={"data": LIVE})
+        if path.endswith("/live/flight-positions/light"):
+            wanted = request.url.params["callsigns"].split(",")
+            rows = [
+                {k: r[k] for k in ("fr24_id", "callsign", "lat", "lon", "track", "alt",
+                                    "gspeed", "vspeed", "timestamp")}
+                for r in LIVE
+                if r["callsign"] in wanted
+            ]  # fmt: skip
+            return httpx.Response(200, json={"data": rows})
         if path.endswith("/flight-summary/full"):
             ids = request.url.params["flight_ids"].split(",")
             return httpx.Response(200, json={"data": [SUMMARY[i] for i in ids if i in SUMMARY]})
@@ -287,3 +296,29 @@ def test_suspects_mode_only_rereads_flights_with_open_events():
     provider.watch = {"39a0ffff"}
     provider.fetch_snapshots(NOW)
     assert calls[-1].url.params["flight_ids"] == "39a0ffff"
+
+
+def test_full_search_reads_each_summary_once_and_follows_suspects_every_minute():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"], collection="positions")
+    provider.fetch_snapshots(NOW)
+    provider.fetch_snapshots(NOW + timedelta(minutes=15))
+    paths = [c.url.path for c in calls if not c.url.path.endswith("/usage")]
+    # Positions every cycle; the summary of the new flight only once.
+    assert paths == [
+        "/api/live/flight-positions/full",
+        "/api/flight-summary/light",
+        "/api/live/flight-positions/full",
+    ]
+    calls.clear()
+    spent = provider.client.estimated_credits_24h()
+    provider.fast_ids = {"39a0b1c2"}
+    (s,) = provider.fetch_snapshots(NOW + timedelta(minutes=16))
+    assert [c.url.path for c in calls] == [
+        "/api/live/flight-positions/light",
+        "/api/flight-summary/light",
+    ]
+    assert calls[0].url.params["callsigns"] == "VLG1234"
+    assert s.position is not None and s.key.origin_icao == "LEMD"
+    # Positions light 6 + summary light 1 (live).
+    assert provider.client.estimated_credits_24h() - spent == 7

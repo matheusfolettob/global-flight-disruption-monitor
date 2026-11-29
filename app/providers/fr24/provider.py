@@ -116,27 +116,40 @@ class Flightradar24Provider(FlightDataProvider):
         """Last summary row of each flight still being tracked (no credit to reuse)."""
         self._first_seen: dict[str, datetime] = {}
         self._last_live: dict[str, datetime] = {}
+        self._live_cache: dict[str, dict] = {}
+        self._summaries: dict[str, dict] = {}
+        self._estimate_at_report = 0
+        self.fast_ids: set[str] = set()
+        """Set by the worker for a 1-minute follow-up cycle of only these flights."""
         """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
         self._last_window_end: datetime | None = None
         self._resume_ids: set[str] = set()
 
     def fetch_snapshots(self, now: datetime) -> list[FlightSnapshot]:
+        if self.fast_ids:
+            return self.fetch_fast(now, self.fast_ids)
         self._check_credit_cap()
         if self.collection == "summary":
             return self._from_summaries(now)
         return self._from_positions(now)
 
-    def _check_credit_cap(self) -> None:
+    def _check_credit_cap(self, remote: bool = True) -> None:
         estimate = self.client.estimated_credits_24h()
         try:
+            if not remote:
+                # 1-minute follow-up: FR24 allows 10 requests a minute, so the cap uses the
+                # last /usage total plus what this process spent since (below).
+                raise ProviderError("skipped")
             reported = self.client.credits_used_24h()
             self.last_reported = reported
+            self._estimate_at_report = estimate
             self.reported_fresh = True
         except ProviderError as exc:
             # E.g. a 429 right after a restart: keep the last known total (saved in the
             # database by the worker) instead of trusting a local estimate that starts at 0.
-            logger.warning("FR24 /usage failed (%s); using the last known total", exc)
-            reported = self.last_reported or 0
+            if remote:
+                logger.warning("FR24 /usage failed (%s); using the last known total", exc)
+            reported = (self.last_reported or 0) + (estimate - self._estimate_at_report)
             self.reported_fresh = False
         self.credits_24h = max(reported, estimate)
         logger.info(
@@ -206,25 +219,84 @@ class Flightradar24Provider(FlightDataProvider):
         return snapshots
 
     def _from_positions(self, now: datetime) -> list[FlightSnapshot]:
-        live = {r["fr24_id"]: r for r in self.client.live_positions(self.airlines)}
-        for fr24_id in live:
-            self._last_live[fr24_id] = now
-        follow = [
-            fid
-            for fid, seen in self._last_live.items()
-            if fid in live or now - seen <= FOLLOW_AFTER_LIVE
-        ]
-        self._last_live = {fid: self._last_live[fid] for fid in follow}
-        summaries = (
-            {r["fr24_id"]: r for r in self.client.flight_summaries(follow)} if follow else {}
-        )
+        """Full search: live positions full of every flight of the airline (8 credits each).
 
+        Positions every cycle put every plane on the map and feed trajectory detection. The
+        flight summary light (1 credit live, 2 once ended) is read once per new flight (for
+        the operational date), for flights that left the live feed (landing) and for flights
+        with an open event (``watch``), to catch FR24's reported destination.
+        """
+        live = {
+            r["fr24_id"]: r for r in self.client.live_positions(self.airlines) if r.get("fr24_id")
+        }
+        self._live_cache.update(live)
+        for fid in live:
+            self._last_live[fid] = now
+        gone = [
+            fid
+            for fid in self._last_live
+            if fid not in live and not (self._summaries.get(fid) or {}).get("flight_ended")
+        ]
+        new = [fid for fid in live if fid not in self._summaries]
+        watched = [fid for fid in self.watch if fid in self._last_live]
+        ask = list(dict.fromkeys(new + gone + watched))
+        if ask:
+            self._summaries.update(
+                {r["fr24_id"]: r for r in self.client.summary_light_by_ids(ask) if r.get("fr24_id")}
+            )
+        return self._snapshots(list(dict.fromkeys(list(live) + gone + watched)), live, now)
+
+    def _snapshots(self, fids: list[str], live: dict, now: datetime) -> list[FlightSnapshot]:
         snapshots = []
-        for fid in follow:
-            snapshot = self._snapshot(fid, live.get(fid), summaries.get(fid), now)
+        for fid in fids:
+            summary = self._summaries.get(fid)
+            snapshot = self._snapshot(fid, live.get(fid), summary, now)
             if snapshot is not None:
                 snapshots.append(snapshot)
+                row = summary or self._live_cache.get(fid) or {}
+                callsign = (row.get("callsign") or "").strip().upper()
+                if callsign:
+                    self.callsigns[callsign] = snapshot.key
+            ended = (summary or {}).get("flight_ended")
+            if (ended and fid not in live) or now - self._last_live.get(
+                fid, now
+            ) > FOLLOW_AFTER_LIVE:
+                for cache in (self._last_live, self._live_cache, self._summaries):
+                    cache.pop(fid, None)
         return snapshots
+
+    def fetch_fast(self, now: datetime, fids: set[str]) -> list[FlightSnapshot]:
+        """Every minute, only flights with an open event: live positions light by callsign
+        (6 credits each) plus their flight summary light (1 credit while live)."""
+        self._check_credit_cap(remote=False)
+        known = [fid for fid in fids if fid in self._last_live or fid in self._summaries]
+        callsigns = {
+            (
+                (self._live_cache.get(fid) or {}).get("callsign")
+                or (self._summaries.get(fid) or {}).get("callsign")
+                or ""
+            )
+            .strip()
+            .upper(): fid
+            for fid in known
+        }
+        callsigns.pop("", None)
+        live = {}
+        for row in self.client.live_positions_light(list(callsigns)):
+            fid = row.get("fr24_id") or callsigns.get((row.get("callsign") or "").strip().upper())
+            if fid in known:
+                live[fid] = {**self._live_cache.get(fid, {}), **row}
+                self._live_cache[fid] = live[fid]
+                self._last_live[fid] = now
+        if known:
+            self._summaries.update(
+                {
+                    r["fr24_id"]: r
+                    for r in self.client.summary_light_by_ids(known)
+                    if r.get("fr24_id")
+                }
+            )
+        return self._snapshots(known, live, now)
 
     def fetch_track(self, external_id: str, now: datetime) -> list[FlightPosition]:
         if not self.fetch_tracks:
