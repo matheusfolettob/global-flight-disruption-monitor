@@ -4,6 +4,7 @@ The API writes them; the worker reads them at the start of every cycle, so a cha
 effect on the next cycle without editing .env or restarting.
 """
 
+import json
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -165,3 +166,106 @@ def fr24_flying_ids(session: Session, since: datetime) -> set[str]:
         .distinct()
     )
     return set(rows)
+
+
+# --- Airlines monitored, chosen in the dashboard ------------------------------------------
+
+AIRLINES = "airlines"
+AIRLINE_STATUS = "airline_status"
+
+# Known airlines, ICAO -> (IATA, name): what the dashboard suggests. Others can be added by
+# ICAO code too. ICAO is what FR24 filters on (operating_as); IATA is what the screen shows.
+CATALOG: dict[str, tuple[str, str]] = {
+    "VLG": ("VY", "Vueling"),
+    "IBE": ("IB", "Iberia"),
+    "IBS": ("I2", "Iberia Express"),
+    "ANE": ("YW", "Air Nostrum"),
+    "AEA": ("UX", "Air Europa"),
+    "VOE": ("V7", "Volotea"),
+    "RYR": ("FR", "Ryanair"),
+    "EZY": ("U2", "easyJet"),
+    "EJU": ("EC", "easyJet Europe"),
+    "WZZ": ("W6", "Wizz Air"),
+    "TAP": ("TP", "TAP Air Portugal"),
+    "AFR": ("AF", "Air France"),
+    "TVF": ("TO", "Transavia France"),
+    "TRA": ("HV", "Transavia"),
+    "KLM": ("KL", "KLM"),
+    "DLH": ("LH", "Lufthansa"),
+    "EWG": ("EW", "Eurowings"),
+    "SWR": ("LX", "Swiss"),
+    "AUA": ("OS", "Austrian"),
+    "BAW": ("BA", "British Airways"),
+    "SHT": ("BA", "British Airways Shuttle"),
+    "BEL": ("SN", "Brussels Airlines"),
+    "ITY": ("AZ", "ITA Airways"),
+    "NOZ": ("DY", "Norwegian"),
+    "SAS": ("SK", "SAS"),
+    "FIN": ("AY", "Finnair"),
+    "EIN": ("EI", "Aer Lingus"),
+    "AEE": ("A3", "Aegean"),
+    "THY": ("TK", "Turkish Airlines"),
+    "PGT": ("PC", "Pegasus"),
+    "RAM": ("AT", "Royal Air Maroc"),
+    "BTI": ("BT", "airBaltic"),
+    "LOT": ("LO", "LOT Polish Airlines"),
+    "CFG": ("DE", "Condor"),
+    "EXS": ("LS", "Jet2"),
+    "TOM": ("BY", "TUI Airways"),
+    "BCS": ("QY", "European Air Transport"),
+    "UAE": ("EK", "Emirates"),
+    "QTR": ("QR", "Qatar Airways"),
+}
+
+
+def resolve_airline(code: str) -> str | None:
+    """ICAO code for an ICAO (any 3 letters) or a catalog IATA code; None if unknown."""
+    code = code.strip().upper()
+    if code in CATALOG or (len(code) == 3 and code.isalpha()):
+        return code
+    matches = [icao for icao, (iata, _) in CATALOG.items() if iata == code]
+    return matches[0] if matches else None
+
+
+def get_airlines(session: Session, settings: Settings) -> list[dict]:
+    """[{icao, iata, name, enabled}] in the order they were added."""
+    value = get_value(session, AIRLINES)
+    if value:
+        items = json.loads(value)
+    else:
+        items = [
+            {"icao": a.strip().upper(), "enabled": True}
+            for a in settings.monitored_airlines.split(",")
+            if a.strip()
+        ]
+    out = []
+    for item in items:
+        iata, name = CATALOG.get(item["icao"], (None, item["icao"]))
+        out.append({"icao": item["icao"], "iata": iata, "name": name, "enabled": item["enabled"]})
+    return out
+
+
+def save_airlines(session: Session, items: list[dict]) -> None:
+    set_value(
+        session,
+        AIRLINES,
+        json.dumps([{"icao": i["icao"], "enabled": bool(i["enabled"])} for i in items]),
+    )
+
+
+def enabled_airlines(session: Session, settings: Settings) -> list[str]:
+    return [a["icao"] for a in get_airlines(session, settings) if a["enabled"]]
+
+
+def airline_status(session: Session) -> dict[str, dict]:
+    """{icao: {"searched_at": iso, "flights": n}} from the last searches."""
+    value = get_value(session, AIRLINE_STATUS)
+    return json.loads(value) if value else {}
+
+
+def save_airline_status(session: Session, searched: list[str], counts: dict[str, int],
+                        at: datetime) -> None:  # fmt: skip
+    status = airline_status(session)
+    for icao in searched:
+        status[icao] = {"searched_at": at.isoformat(), "flights": counts.get(icao, 0)}
+    set_value(session, AIRLINE_STATUS, json.dumps(status))

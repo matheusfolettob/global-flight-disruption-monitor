@@ -6,7 +6,7 @@ Só leem o banco; quem grava é o ciclo de alertas (``app.alerts.cycle``).
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session, aliased
 
 from app.api.schemas import (
@@ -39,13 +39,16 @@ def _airport(a: m.Airport | None) -> AirportOut | None:
     )
 
 
-def summary(session: Session, methods: list[str] | None = None) -> Summary:
+def summary(
+    session: Session, methods: list[str] | None = None, airlines: list[str] | None = None
+) -> Summary:
     last_run = session.scalar(
         select(m.IngestionRun)
         .where(
             m.IngestionRun.status != IngestionStatus.RUNNING,
             # The 1-minute follow-up cycles only read a few flights: not a full count.
             func.coalesce(m.IngestionRun.collection_method, "").not_like("%-follow-up"),
+            func.coalesce(m.IngestionRun.collection_method, "").not_like("%-extra"),
         )
         .order_by(m.IngestionRun.started_at.desc())
         .limit(1)
@@ -53,9 +56,13 @@ def summary(session: Session, methods: list[str] | None = None) -> Summary:
     active_stmt = (
         select(func.count()).select_from(m.Alert).where(m.Alert.status == AlertStatus.ACTIVE)
     )
+    if methods or airlines is not None:
+        active_stmt = active_stmt.join(m.FlightEvent, m.Alert.event_id == m.FlightEvent.id)
     if methods:
-        active_stmt = active_stmt.join(m.FlightEvent, m.Alert.event_id == m.FlightEvent.id).where(
-            m.FlightEvent.collection_method.in_(methods)
+        active_stmt = active_stmt.where(m.FlightEvent.collection_method.in_(methods))
+    if airlines is not None:
+        active_stmt = active_stmt.join(m.Flight, m.FlightEvent.flight_id == m.Flight.id).where(
+            m.Flight.airline_code.in_(airlines)
         )
     active = session.scalar(active_stmt)
     return Summary(
@@ -150,8 +157,11 @@ def list_alerts(
     limit: int = 500,
     method: str | None = None,
     methods: list[str] | None = None,
+    airlines: list[str] | None = None,
 ) -> list[AlertItem]:
     stmt = _base_query()
+    if airlines is not None:
+        stmt = stmt.where(m.Flight.airline_code.in_(airlines))
     if method:
         stmt = stmt.where(m.FlightEvent.collection_method == method)
     if methods:
@@ -220,7 +230,10 @@ def get_alert(session: Session, alert_id: uuid.UUID) -> AlertDetail | None:
 
 
 def live_flights(
-    session: Session, max_age_minutes: int = 45, providers: list[str] | None = None
+    session: Session,
+    max_age_minutes: int = 45,
+    providers: list[str] | None = None,
+    airlines: list[str] | None = None,
 ) -> list[LiveFlight]:
     """Latest position of every airborne flight.
 
@@ -268,7 +281,11 @@ def live_flights(
         .join(origin, m.Flight.origin_airport_id == origin.id)
         .outerjoin(planned, m.Flight.planned_destination_airport_id == planned.id)
         .outerjoin(active, active.c.flight_id == m.Flight.id)
-        .where(ranked.c.rank == 1, pos.on_ground.is_not(True))
+        .where(
+            ranked.c.rank == 1,
+            pos.on_ground.is_not(True),
+            m.Flight.airline_code.in_(airlines) if airlines is not None else true(),
+        )
         .order_by(m.Flight.airline_code, m.Flight.flight_number)
     )
     return [

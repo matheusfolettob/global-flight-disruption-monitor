@@ -322,3 +322,19 @@ def test_full_search_reads_each_summary_once_and_follows_suspects_every_minute()
     assert s.position is not None and s.key.origin_icao == "LEMD"
     # Positions light 6 + summary light 1 (live).
     assert provider.client.estimated_credits_24h() - spent == 7
+
+
+def test_extra_search_of_one_airline_does_not_treat_other_flights_as_landed():
+    calls = []
+    provider = Flightradar24Provider(make_client(recorded(calls)), ["VLG"], collection="positions")
+    provider.fetch_snapshots(NOW)
+    assert provider.last_counts == {"VLG": 1}
+    calls.clear()
+    provider.airlines = ["VLG", "IBE"]
+    provider.extra_airlines = ["IBE"]
+    provider.fetch_snapshots(NOW + timedelta(minutes=2))
+    paths = [c.url.path for c in calls if not c.url.path.endswith("/usage")]
+    # Only IBE searched; the Vueling flight is not read again as if it had left the feed.
+    assert paths == ["/api/live/flight-positions/full"]
+    assert calls[-1].url.params["operating_as"] == "IBE"
+    assert provider.last_counts == {"VLG": 1, "IBE": 0}

@@ -120,6 +120,11 @@ class Flightradar24Provider(FlightDataProvider):
         self._summaries: dict[str, dict] = {}
         self._estimate_at_report = 0
         self.fast_ids: set[str] = set()
+        self.extra_airlines: list[str] = []
+        """Set by the worker for an extra search of airlines just turned on."""
+        self.last_counts: dict[str, int] = {}
+        """Flights in the air per airline in the last positions search."""
+        self._airline_of: dict[str, str] = {}
         """Set by the worker for a 1-minute follow-up cycle of only these flights."""
         """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
         self._last_window_end: datetime | None = None
@@ -128,7 +133,11 @@ class Flightradar24Provider(FlightDataProvider):
     def fetch_snapshots(self, now: datetime) -> list[FlightSnapshot]:
         if self.fast_ids:
             return self.fetch_fast(now, self.fast_ids)
+        if not self.airlines and not self.extra_airlines:
+            return []  # every airline turned off in the dashboard: nothing to search
         self._check_credit_cap()
+        if self.extra_airlines:
+            return self._from_positions(now, self.extra_airlines)
         if self.collection == "summary":
             return self._from_summaries(now)
         return self._from_positions(now)
@@ -218,7 +227,9 @@ class Flightradar24Provider(FlightDataProvider):
                 self._first_seen.pop(fid, None)
         return snapshots
 
-    def _from_positions(self, now: datetime) -> list[FlightSnapshot]:
+    def _from_positions(
+        self, now: datetime, airlines: list[str] | None = None
+    ) -> list[FlightSnapshot]:
         """Full search: live positions full of every flight of the airline (8 credits each).
 
         Positions every cycle put every plane on the map and feed trajectory detection. The
@@ -226,19 +237,33 @@ class Flightradar24Provider(FlightDataProvider):
         the operational date), for flights that left the live feed (landing) and for flights
         with an open event (``watch``), to catch FR24's reported destination.
         """
-        live = {
-            r["fr24_id"]: r for r in self.client.live_positions(self.airlines) if r.get("fr24_id")
-        }
+        airlines = airlines or self.airlines
+        rows = self.client.live_positions(airlines)
+        live = {r["fr24_id"]: r for r in rows if r.get("fr24_id")}
+        counts = dict.fromkeys(airlines, 0)
+        for fid, row in live.items():
+            airline = (row.get("operating_as") or row.get("painted_as") or "").upper()
+            self._airline_of[fid] = airline
+            if airline in counts:
+                counts[airline] += 1
+        self.last_counts.update(counts)
         self._live_cache.update(live)
         for fid in live:
             self._last_live[fid] = now
+        # Flights of the searched airlines that left the live feed (landing or lost coverage).
         gone = [
             fid
             for fid in self._last_live
-            if fid not in live and not (self._summaries.get(fid) or {}).get("flight_ended")
+            if fid not in live
+            and self._airline_of.get(fid, airlines[0]) in counts
+            and not (self._summaries.get(fid) or {}).get("flight_ended")
         ]
         new = [fid for fid in live if fid not in self._summaries]
-        watched = [fid for fid in self.watch if fid in self._last_live]
+        watched = [
+            fid
+            for fid in self.watch
+            if fid in self._last_live and self._airline_of.get(fid, airlines[0]) in counts
+        ]
         ask = list(dict.fromkeys(new + gone + watched))
         if ask:
             self._summaries.update(
@@ -261,7 +286,7 @@ class Flightradar24Provider(FlightDataProvider):
             if (ended and fid not in live) or now - self._last_live.get(
                 fid, now
             ) > FOLLOW_AFTER_LIVE:
-                for cache in (self._last_live, self._live_cache, self._summaries):
+                for cache in (self._last_live, self._live_cache, self._summaries, self._airline_of):
                     cache.pop(fid, None)
         return snapshots
 
