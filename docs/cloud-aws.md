@@ -1,0 +1,96 @@
+# Running on AWS (B18)
+
+The same `docker-compose.yml` as on the Mac, on one small EC2 machine that runs 24/7. Nothing
+in the app changes: only where the keys come from and a password-protected HTTPS door in
+front of the dashboard.
+
+```mermaid
+flowchart LR
+    subgraph AWS["AWS account (us-east-1)"]
+        PS[(Parameter Store<br/>/gfdm/* keys, SecureString)]
+        subgraph EC2["EC2 t4g.small · Ubuntu 24.04 · role gfdm-ec2"]
+            SVC[systemd gfdm<br/>scripts/cloud-start.sh] --> C[docker compose<br/>db · migrate · worker · crosscheck · web]
+            CAD[caddy<br/>HTTPS + password] --> C
+        end
+        SG{{Security group gfdm-web<br/>only 80 and 443 in}}
+    end
+    PS -- IAM role reads at start --> SVC
+    U[Browser, anywhere] -- https://IP.sslip.io --> SG --> CAD
+    C -- APIs --> X[OpenSky · Wingbits · FR24 · AeroAPI]
+```
+
+| Piece | AWS service | Why |
+| --- | --- | --- |
+| Machine | EC2 `t4g.small` (2 vCPU ARM, 2 GB) + 20 GB gp3 disk | The whole compose stack; Postgres data on the disk |
+| Keys | Systems Manager Parameter Store, SecureString, `/gfdm/NAME` | The cloud "Keychain": encrypted, free (standard parameters), never in a file |
+| Permission to read the keys | IAM role `gfdm-ec2` attached to the machine | No access key on the machine; it can read only `/gfdm/*` (`deploy/aws/iam-policy.json`) |
+| Shell on the machine | Systems Manager Session Manager | A terminal in the browser; no SSH port, no key pair |
+| Firewall | Security group `gfdm-web` | Only 80 (certificate) and 443 (dashboard) are open |
+| Public address | `<ip-with-dashes>.sslip.io` | Free DNS name that points to the IP, so Caddy gets a real HTTPS certificate |
+
+## Cost (us-east-1, on demand)
+
+| Item | US$/month |
+| --- | --- |
+| EC2 t4g.small, 24/7 | ~12.30 |
+| 20 GB gp3 disk | ~1.60 |
+| Public IPv4 | ~3.65 |
+| Parameter Store (standard), IAM, Session Manager | 0 |
+| **Total** | **~17.50** |
+
+A new AWS account gets US$ 100 in Free Tier credits at sign-up (up to 200 with the console
+activities), which cover the first months. Stopped machine: only the disk is charged.
+Terminated: nothing.
+
+## One-time setup (console)
+
+1. **Account safety.** MFA on the root user. Billing → Budgets → create a monthly budget of
+   US$ 20 with an e-mail alert.
+2. **Region.** Top right of the console: `US East (N. Virginia) us-east-1`. Everything below
+   in the same region.
+3. **Keys.** Systems Manager → Parameter Store → Create parameter, once per name, type
+   `SecureString`, default KMS key:
+   `/gfdm/OPENSKY_CLIENT_ID`, `/gfdm/OPENSKY_CLIENT_SECRET`, `/gfdm/WINGBITS_API_KEY`,
+   `/gfdm/FR24_API_TOKEN`, `/gfdm/AEROAPI_KEY` and `/gfdm/DASHBOARD_PASSWORD` (the dashboard
+   password). Optional: `/gfdm/DASHBOARD_USER` (default `gfdm`), `/gfdm/GFDM_DOMAIN` (your own
+   domain instead of sslip.io).
+4. **Role.** IAM → Roles → Create role → AWS service, EC2 → add `AmazonSSMManagedInstanceCore`
+   (Session Manager) → name `gfdm-ec2` → create. Open it → Add permissions → Create inline
+   policy → JSON → paste `deploy/aws/iam-policy.json` → name `read-gfdm-parameters`.
+5. **Machine.** EC2 → Launch instance:
+   - name `gfdm`; AMI Ubuntu Server 24.04 LTS, architecture **64-bit (Arm)**; type `t4g.small`;
+   - key pair: *Proceed without a key pair*;
+   - network: auto-assign public IP **enabled**; create security group `gfdm-web` with HTTP
+     (80) and HTTPS (443) from anywhere, **no SSH**;
+   - storage 20 GiB gp3;
+   - Advanced details: IAM instance profile `gfdm-ec2`; User data: paste
+     `deploy/aws/user-data.sh`.
+6. **Open it.** After ~5 minutes: the instance's public IPv4, say `3.91.10.20`, gives
+   `https://3-91-10-20.sslip.io`; user `gfdm`, the password from step 3.
+7. **Stop the Mac** (`scripts/stop.sh`). Two monitors spend OpenSky, Wingbits and FR24 twice:
+   OpenSky alone would pass its 4,000 daily credits.
+
+The cloud database starts empty: coverage cells are learned again (3 agreeing tests each, on
+the normal Wingbits budget). The Mac's data stays on the Mac.
+
+## Every day
+
+Shell: EC2 → instance `gfdm` → Connect → Session Manager → Connect, then `sudo -i`,
+`cd /opt/gfdm`.
+
+| What | Command on the machine |
+| --- | --- |
+| Follow the cycle | `scripts/logs.sh` |
+| Pull a merged PR, rebuild, restart | `systemctl restart gfdm` |
+| What the last start said | `journalctl -u gfdm -n 50` |
+| Status of the services | `docker compose ps` |
+| Check one day against FR24 now (asks first) | `docker compose exec crosscheck python -m app.crosscheck --day 2026-11-30` |
+| Change a setting | edit `/opt/gfdm/.env`, then `systemctl restart gfdm` |
+| Change a key | Parameter Store, then `systemctl restart gfdm` |
+
+The crosscheck skips the first, partly watched, UTC day: `.env` is created with
+`CROSSCHECK_FIRST_DAY` = the day after the machine first started.
+
+Stopping and starting the instance gives it a new public IP, so a new sslip.io address
+(`journalctl -u gfdm` prints it). For a fixed address: EC2 → Elastic IPs → allocate and
+associate (same price as the public IPv4 while attached), then `systemctl restart gfdm`.

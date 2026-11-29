@@ -135,3 +135,9 @@ def test_run_day_puts_fr24_next_to_our_alerts(env, api):  # noqa: F811
 def test_due_day_waits_for_the_hour():
     assert crosscheck.due_day(datetime(2026, 11, 30, 2, 59, tzinfo=UTC), 3) is None
     assert crosscheck.due_day(datetime(2026, 11, 30, 3, 0, tzinfo=UTC), 3) == DAY
+
+
+def test_due_day_skips_days_before_the_first():
+    now = datetime(2026, 11, 30, 4, 0, tzinfo=UTC)
+    assert crosscheck.due_day(now, 3, first=DAY + timedelta(days=1)) is None
+    assert crosscheck.due_day(now, 3, first=DAY) == DAY

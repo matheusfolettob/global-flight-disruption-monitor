@@ -9,7 +9,8 @@ Two places, nothing else:
 
 `scripts/start.sh` creates `.env` with the defaults when it is missing, refuses to start if a
 key is written in it, and reads the keys from the Keychain each time it starts the containers.
-In the cloud the same variables come from the provider's secret store.
+On AWS the keys come from Parameter Store (`/gfdm/NAME`) and `.env` lives on the machine
+([cloud-aws.md](cloud-aws.md)).
 
 ## Keys (`scripts/keys.sh`)
 
@@ -45,4 +46,5 @@ Only the lines you want to change; every setting has a default.
 | `FR24_CAP_OVERRIDES` | empty | one-off cap for a UTC day: `2026-11-29:7300` |
 | `CROSSCHECK_HOUR_UTC` | `3` | when the daily crosscheck of the previous UTC day runs (B15) |
 | `CROSSCHECK_MAX_CREDITS` | `1500` | FR24 credits the crosscheck may spend in one run |
+| `CROSSCHECK_FIRST_DAY` | empty | UTC days before this one (YYYY-MM-DD) are not checked automatically; set by `cloud-start.sh` to the day after the first start (B18) |
 | `AEROAPI_MONTHLY_CAP_USD` | `4.50` | |

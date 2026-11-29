@@ -1,0 +1,25 @@
+# Cloud additions on top of docker-compose.yml (B18). Used on the EC2 machine only:
+# scripts/cloud-start.sh puts COMPOSE_FILE=docker-compose.yml:deploy/aws/compose.yml in .env,
+# so every docker compose command there (logs.sh, stop.sh) sees both files.
+# Paths are relative to the project root (the folder of the first file).
+services:
+  # The public door: HTTPS (Let's Encrypt, automatic) + a password in front of the dashboard.
+  # The web service itself stays on 127.0.0.1, so nothing reaches it without this.
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      GFDM_DOMAIN: ${GFDM_DOMAIN:-}
+      DASHBOARD_USER: ${DASHBOARD_USER:-gfdm}
+      DASHBOARD_HASH: ${DASHBOARD_HASH:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+    depends_on:
+      - web
+
+volumes:
+  caddy_data:

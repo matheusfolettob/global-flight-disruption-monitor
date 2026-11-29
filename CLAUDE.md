@@ -42,6 +42,10 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
   Crosscheck tab says what it caught and how early. Manual run, which asks before spending:
   `docker compose exec crosscheck python -m app.crosscheck --day YYYY-MM-DD`.
 - **Dashboard** (`app/web/`, D3 map, dark theme): Live, History, Coverage, Crosscheck.
+- **AWS** (B18, `docs/cloud-aws.md`): the same compose on one EC2 `t4g.small`, keys in
+  Parameter Store `/gfdm/*`, Caddy with HTTPS and a password in front of the dashboard
+  (`deploy/aws/`, `scripts/cloud-start.sh`). Only one place runs at a time: the Mac or AWS
+  (they share the API quotas). Matheus does the console steps; never handle key values.
 - **Budget:**
   - FR24 Explorer: 60,000 credits a month, daily cap `FR24_DAILY_CREDIT_CAP`=1900; the
     crosscheck uses ~1,400 a day.
@@ -60,4 +64,4 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
 `app/sources` (one client per API), `app/flows` (positions, routes, route check,
 confirmation), `app/detection`, `app/coverage`, `app/crosscheck.py`, `app/cycle.py`,
 `app/storage` (tables, repo), `app/web`, `migrations/` (0001–0008), `tests/` (no real API),
-`scripts/` (start, stop, logs, keys, check), `docs/`.
+`scripts/` (start, stop, logs, keys, check, cloud-start), `deploy/aws/` (EC2 setup), `docs/`.

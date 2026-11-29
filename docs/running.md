@@ -22,6 +22,8 @@ flowchart LR
 | Store or replace a key | `scripts/keys.sh set FR24_API_TOKEN` |
 | Check one day against FR24 now (asks first) | `docker compose exec crosscheck python -m app.crosscheck --day 2026-11-29` |
 
+Running 24/7 on AWS instead of the Mac: [cloud-aws.md](cloud-aws.md).
+
 Needs: Docker Desktop open, the keys in the macOS Keychain, `RUN_MODE=live` in `.env`.
 `start.sh` checks them and says what is missing ([configuration](configuration.md)).
 
