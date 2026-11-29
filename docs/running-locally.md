@@ -102,8 +102,12 @@ a restart the monitor continues where it stopped instead, so that cost is paid o
 The change takes effect on the next cycle (within a minute), with no restart; every cycle and every alert records the method that produced it, so
 the two can be compared later (`GET /alerts?method=fr24` or `?method=hybrid`).
 
-- **Flightradar24 only** (`fr24`, the default): every cycle reads the flight summary of every
-  Vueling flight in the air. About 1 credit per flight in the air per cycle.
+- **Flightradar24 only** (`fr24`, the default): full search. Every cycle (15 min) reads the
+  live position of every Vueling flight in the air, so every plane is on the map and
+  diversions are detected in flight. A flight with a possible or confirmed diversion is read
+  again every minute (`FR24_FAST_INTERVAL_MINUTES`) until it lands. Cost: about 8 credits per
+  flight in the air per cycle (about 640/h with 20 flights at night, 3,200/h with 100 by
+  day), plus about 420/h for each flight followed every minute.
 - **Flightradar24 + OpenSky** (`hybrid`): OpenSky positions every 2 min feed the map and the
   trajectory detection; Flightradar24 finds each flight once and then reads again only
   flights with an open event. About 1,000 FR24 credits a day plus about 2,900 OpenSky credits.

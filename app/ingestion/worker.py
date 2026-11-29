@@ -26,18 +26,21 @@ logger = logging.getLogger(__name__)
 def apply_method(provider: FlightDataProvider, method: str, session) -> None:
     """Tune the FR24 provider for the method picked in the dashboard.
 
-    - fr24: every known flight is read again each cycle (summary light), tracks from FR24.
-    - hybrid: positions come from OpenSky every few minutes; FR24 reads again only flights
-      with an open event, and no FR24 tracks.
+    - fr24 (full search): live positions of every airline flight each cycle (map and
+      trajectory detection), and flights with an open event every minute in between.
+    - hybrid: positions come from OpenSky every few minutes; FR24 summary light finds each
+      flight once and reads again only flights with an open event, and no FR24 tracks.
     The FR24 daily credit cap applies in both.
     """
     if not hasattr(provider, "follow"):
         return
+    provider.watch = open_event_external_ids(session, provider.code)
     if method == runtime.HYBRID:
+        provider.collection = "summary"
         provider.follow = "suspects"
         provider.fetch_tracks = False
-        provider.watch = open_event_external_ids(session, provider.code)
     else:
+        provider.collection = "positions"
         provider.follow = "all"
         provider.fetch_tracks = True
 
@@ -93,6 +96,7 @@ class Worker:
         self.providers: dict[str, FlightDataProvider] = {}
         self.last_method: str | None = None
         self.last_cycle_at: datetime | None = None
+        self.last_fast_at: datetime | None = None
 
     def provider_for(self, method: str) -> FlightDataProvider:
         kind = "simulator" if method == runtime.SIMULATOR else "flightradar24"
@@ -113,7 +117,7 @@ class Worker:
             method = runtime.active_method(session, self.settings)
             interval = runtime.interval_minutes(session, self.settings, method)
             if not self.due(method, now, interval):
-                return None
+                return self.fast_tick(session, method, now)
             if method != self.last_method:
                 logger.info("Collection method: %s", method)
             self.last_method, self.last_cycle_at = method, now
@@ -141,6 +145,38 @@ class Worker:
             return None
         finally:
             session.close()
+
+    def fast_tick(self, session, method: str, now: datetime) -> CycleResult | None:
+        """Between full cycles, follow flights with an open event every FR24_FAST_INTERVAL."""
+        if method != runtime.FR24 or self.settings.fr24_fast_interval_minutes <= 0:
+            return None
+        if self.last_fast_at and now - self.last_fast_at < timedelta(
+            minutes=self.settings.fr24_fast_interval_minutes, seconds=-30
+        ):
+            return None
+        provider = self.providers.get("flightradar24")
+        if provider is None or not hasattr(provider, "fast_ids"):
+            return None
+        # Still in the air: possible or confirmed diversion (a landed one needs no 1-min read).
+        suspects = open_event_external_ids(session, provider.code, ["possible", "confirmed"])
+        if not suspects:
+            return None
+        self.last_fast_at = now
+        provider.fast_ids = suspects
+        try:
+            return run_cycle(
+                session,
+                provider,
+                now,
+                CycleSettings(
+                    post_landing_window_minutes=self.settings.post_landing_window_minutes,
+                    stale_event_timeout_minutes=self.settings.stale_event_timeout_minutes,
+                    collection_method=method,
+                    run_label=f"{method}-follow-up",
+                ),
+            )
+        finally:
+            provider.fast_ids = set()
 
     def opensky_tick(self, client, now: datetime | None = None) -> None:
         provider = self.providers.get("flightradar24")

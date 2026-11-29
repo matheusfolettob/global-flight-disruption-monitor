@@ -110,9 +110,16 @@ def set_interval(session: Session, method: str, minutes: int) -> None:
     set_value(session, INTERVAL_PREFIX + interval_group(method), str(minutes))
 
 
+# "Flightradar24 only" (full search): live positions full, 8 credits per flight per cycle,
+# plus about 1 credit per new or landing flight for its summary.
+FR24_FULL_CREDITS_PER_FLIGHT = 8
+# 1-minute follow-up of a flight with an open event: positions light 6 + summary light 1.
+FR24_FOLLOW_UP_CREDITS = 7
+
+
 def fr24_credits_per_day(interval: int) -> int:
-    """Estimate for the fr24 method: about 1 credit per flight in the air per cycle."""
-    return TYPICAL_FLIGHTS_IN_AIR * (24 * 60 // interval)
+    """Estimate for the fr24 method with ``TYPICAL_FLIGHTS_IN_AIR`` flights in the air."""
+    return TYPICAL_FLIGHTS_IN_AIR * FR24_FULL_CREDITS_PER_FLIGHT * (24 * 60 // interval)
 
 
 FR24_USAGE_PREFIX = "fr24_usage:"

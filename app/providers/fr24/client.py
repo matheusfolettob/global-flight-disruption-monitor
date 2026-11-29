@@ -129,6 +129,12 @@ class FR24Client:
     def live_positions(self, operating_as: list[str]) -> list[dict]:
         return self._get("/live/flight-positions/full", {"operating_as": ",".join(operating_as)})
 
+    def live_positions_light(self, callsigns: list[str]) -> list[dict]:
+        """Live positions light of a few flights by callsign: 6 credits per returned flight."""
+        if not callsigns:
+            return []
+        return self._get("/live/flight-positions/light", {"callsigns": ",".join(callsigns)})
+
     def flight_summaries(self, fr24_ids: list[str]) -> list[dict]:
         rows: list[dict] = []
         for i in range(0, len(fr24_ids), MAX_IDS_PER_CALL):

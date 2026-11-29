@@ -44,6 +44,8 @@ class CycleSettings:
     max_tracks_per_cycle: int = 20
     """Provedores em que a trilha custa créditos: no máximo tantas trilhas por ciclo."""
     collection_method: str | None = None
+    run_label: str | None = None
+    """Stored on the cycle instead of the method, e.g. "fr24-follow-up" for the 1-min cycle."""
     """Method active in this cycle (fr24, hybrid, simulator); stamped on cycle and events."""
 
 
@@ -91,7 +93,7 @@ def run_cycle(
         provider_id=provider_id,
         started_at=now,
         status=IngestionStatus.RUNNING,
-        collection_method=settings.collection_method,
+        collection_method=settings.run_label or settings.collection_method,
     )
     session.add(run)
     session.flush()

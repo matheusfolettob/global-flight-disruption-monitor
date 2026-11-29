@@ -42,7 +42,11 @@ def _airport(a: m.Airport | None) -> AirportOut | None:
 def summary(session: Session, methods: list[str] | None = None) -> Summary:
     last_run = session.scalar(
         select(m.IngestionRun)
-        .where(m.IngestionRun.status != IngestionStatus.RUNNING)
+        .where(
+            m.IngestionRun.status != IngestionStatus.RUNNING,
+            # The 1-minute follow-up cycles only read a few flights: not a full count.
+            func.coalesce(m.IngestionRun.collection_method, "").not_like("%-follow-up"),
+        )
         .order_by(m.IngestionRun.started_at.desc())
         .limit(1)
     )

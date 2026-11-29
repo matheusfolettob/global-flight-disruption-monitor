@@ -83,15 +83,22 @@ def store_positions(
     return len(rows)
 
 
-def open_event_external_ids(session: Session, provider_code: str) -> set[str]:
-    """External ids (at ``provider_code``) of flights with an event that is not closed."""
-    rows = session.scalars(
+def open_event_external_ids(
+    session: Session, provider_code: str, states: list[str] | None = None
+) -> set[str]:
+    """External ids (at ``provider_code``) of flights with an event that is not closed
+    (or, with ``states``, in one of those states)."""
+    stmt = (
         select(m.FlightExternalId.external_id)
         .join(m.Provider, m.FlightExternalId.provider_id == m.Provider.id)
         .join(m.FlightEvent, m.FlightEvent.flight_id == m.FlightExternalId.flight_id)
-        .where(m.Provider.code == provider_code, m.FlightEvent.state != "closed")
+        .where(m.Provider.code == provider_code)
     )
-    return set(rows)
+    if states:
+        stmt = stmt.where(m.FlightEvent.state.in_(states))
+    else:
+        stmt = stmt.where(m.FlightEvent.state != "closed")
+    return set(session.scalars(stmt))
 
 
 def opensky_allowed(
