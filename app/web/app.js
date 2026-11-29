@@ -364,7 +364,7 @@ function initMap(world) {
   M.over = M.root.append("g");
   M.proj = d3.geoMercator();
   M.path = d3.geoPath(M.proj);
-  M.zoom = d3.zoom().scaleExtent([0.7, 40]).on("zoom", (ev) => {
+  M.zoom = d3.zoom().scaleExtent([1, 160]).on("zoom", (ev) => {
     M.k = ev.transform.k;
     M.root.attr("transform", ev.transform);
     M.over.selectAll(".cs").attr("transform", function () { return `translate(${this.dataset.x},${this.dataset.y}) scale(${1 / M.k})`; });
@@ -383,10 +383,13 @@ function layoutMap() {
   if (!M.svg || !host.clientWidth) return;
   M.W = host.clientWidth;
   M.H = host.clientHeight;
-  // Fixed projection over the outline area (Europe and the Mediterranean); framing is done by zooming.
-  M.proj.fitExtent([[0, 0], [M.W, M.H]], { type: "MultiPoint", coordinates: [[-14, 30], [30, 30], [-14, 58], [30, 58]] });
+  // Fixed projection over the whole world; framing is done by zooming.
+  M.proj.fitExtent([[0, 0], [M.W, M.H]], { type: "MultiPoint", coordinates: [[-180, -56], [180, -56], [-180, 78], [180, 78]] });
+  // Panning stops at the edges of the world (with some room around it).
+  const [[wx0, wy0], [wx1, wy1]] = [M.proj([-180, 78]), M.proj([180, -56])];
+  M.zoom.translateExtent([[Math.min(wx0, 0), Math.min(wy0, 0)], [Math.max(wx1, M.W), Math.max(wy1, M.H)]]);
   M.base.selectAll("*").remove();
-  M.base.append("path").attr("class", "grat").attr("d", M.path(d3.geoGraticule().step([5, 5])()));
+  M.base.append("path").attr("class", "grat").attr("d", M.path(d3.geoGraticule().step([10, 10])()));
   M.base.append("g").selectAll("path").data(M.world.features).join("path").attr("class", "land").attr("d", M.path);
   drawOverlay();
 }
@@ -504,7 +507,7 @@ function fit(animate) {
     const xy = pts.map((p) => M.proj(p));
     const [x0, x1] = d3.extent(xy, (p) => p[0]), [y0, y1] = d3.extent(xy, (p) => p[1]);
     const share = S.route.view === "alert" ? 0.6 : 0.8;
-    const s = Math.max(0.7, Math.min(14, share / Math.max((x1 - x0 || 1) / M.W, (y1 - y0 || 1) / M.H, 0.02)));
+    const s = Math.max(1, Math.min(80, share / Math.max((x1 - x0 || 1) / M.W, (y1 - y0 || 1) / M.H, 0.02)));
     t = d3.zoomIdentity.translate(M.W / 2, M.H / 2).scale(s).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
   }
   (animate ? M.svg.transition().duration(750) : M.svg).call(M.zoom.transform, t);
@@ -664,7 +667,7 @@ for (const id of ["f-from", "f-to"]) { $(id).min = oldest; $(id).max = $("f-to")
 $("f-from").addEventListener("change", () => { if ($("f-from").value < oldest) $("f-from").value = oldest; });
 
 route();
-fetch("europe.json")
+fetch("world.json")
   .then((r) => r.json())
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
