@@ -90,7 +90,7 @@ button { font: inherit; color: inherit; }
 .sw { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .lg { width: 16px; height: 0; border-top: 2px solid var(--accent); }
 .dot.est { width: 10px; height: 10px; border-radius: 50%; border: 2px dashed var(--possible); }
-.popup { position: absolute; z-index: 3; width: 230px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .35); font-size: 12.5px; }
+.popup { position: absolute; z-index: 3; width: 260px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / .35); font-size: 12.5px; }
 .popup .flight { font-size: 15px; }
 .popup dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; }
 .popup dt { color: var(--muted); }
@@ -308,3 +308,5 @@ tbody tr:hover td { background: var(--panel-2); }
 .anote:empty { display: none; }
 .kpi .month.next { color: var(--accent); font-variant-numeric: tabular-nums; }
 .kpi .month.next.due { color: var(--possible); }
+.popup .vr { color: var(--muted); font-size: 11px; }
+.popup .sq, .facts .sq { color: var(--confirmed); }

@@ -410,6 +410,7 @@ function renderAlertPage() {
     ["Planned route", `${code(a.origin)} → ${code(a.planned_destination)}`],
     ["Detected", hm(a.detected_at)],
     ["Confidence", a.candidate_confirmed ? "confirmed" : a.confidence != null ? `${BAND_PT[a.confidence_band] || "—"} · ${a.confidence.toFixed(2).replace(".", ",")}` : "—"],
+    ...flightFacts(a, null).filter(([k]) => ["Aircraft", "Callsign", "Squawk", "Took off", "ETA"].includes(k)),
     ["Altitude · speed", last && last.altitude_ft != null ? `${nf.format(last.altitude_ft)} ft${last.ground_speed_kt != null ? ` · ${last.ground_speed_kt} kt` : ""}` : "—"],
     ["Actual landing", a.actual_landing_at ? `${hm(a.actual_landing_at)}${a.actual_landing_airport ? " · " + code(a.actual_landing_airport) : ""}` : "—"],
     [a.status === "closed" ? "Closed" : "Leaves the list", a.status === "closed" ? `${hm(a.closed_at)} · ${CLOSURE[a.closure_reason] || esc(a.closure_reason)}` : a.closes_at ? hm(a.closes_at) : "30 min after landing"],
@@ -599,15 +600,34 @@ function fit(animate) {
   (animate ? M.svg.transition().duration(750) : M.svg).call(M.zoom.transform, t);
 }
 
+// Flight facts shown on the map card and the alert page: only what the API sends.
+const EMERGENCY = { "7500": "hijack", "7600": "radio failure", "7700": "emergency" };
+function flightFacts(f, pos) {
+  const rows = [];
+  const add = (k, v) => { if (v != null && v !== "") rows.push([k, v]); };
+  add("Aircraft", [f.aircraft_type, f.registration].filter(Boolean).map(esc).join(" · ") || null);
+  add("Callsign", f.callsign ? `<span class="mono">${esc(f.callsign)}</span>` : null);
+  if (pos) {
+    const vr = pos.vertical_rate_fpm;
+    const trend = vr == null || Math.abs(vr) < 300 ? "" : vr > 0 ? ` <span class="vr">▲ ${nf.format(vr)} fpm</span>` : ` <span class="vr">▼ ${nf.format(-vr)} fpm</span>`;
+    add("Altitude", pos.altitude_ft != null ? `${nf.format(pos.altitude_ft)} ft${trend}` : null);
+    add("Speed", pos.ground_speed_kt != null ? `${pos.ground_speed_kt} kt` : null);
+    add("Heading", pos.heading_deg != null ? `${pos.heading_deg}°` : null);
+  }
+  if (f.squawk) add("Squawk", EMERGENCY[f.squawk] ? `<b class="sq">${esc(f.squawk)} · ${EMERGENCY[f.squawk]}</b>` : esc(f.squawk));
+  add("Took off", f.takeoff_at ? hm(f.takeoff_at) : null);
+  add("ETA", f.eta ? hm(f.eta) : null);
+  const src = f.source || (f.collection_method === "hybrid" ? "OpenSky" : null);
+  if (pos) add("Last data", `${agoTxt(ago(pos.observed_at))}${pos.observed_at ? ` · ${new Date(pos.observed_at).toISOString().slice(11, 19)}Z` : ""}${src ? ` · ${esc(src === "fr24" ? "FR24" : src === "opensky" ? "OpenSky" : src)}` : ""}`);
+  return rows;
+}
 function showPopup(f, e) {
   const p = $("popup"), host = $("map").getBoundingClientRect(), pos = f.position;
+  const rows = [["Route", `${code(f.origin)} → ${code(f.planned_destination)}`], ...flightFacts(f, pos)];
   p.innerHTML = `<button class="x" aria-label="Close">×</button><div class="flight">${fl(f)}</div>
-    <dl><dt>Route</dt><dd>${code(f.origin)} → ${code(f.planned_destination)}</dd>
-    <dt>Altitude</dt><dd>${pos.altitude_ft != null ? nf.format(pos.altitude_ft) + " ft" : "—"}</dd>
-    <dt>Speed</dt><dd>${pos.ground_speed_kt != null ? pos.ground_speed_kt + " kt" : "—"}</dd>
-    <dt>Last data</dt><dd>${agoTxt(ago(pos.observed_at))}</dd></dl>`;
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
   p.hidden = false;
-  p.style.left = Math.max(8, Math.min(e.clientX - host.left + 14, host.width - 244)) + "px";
+  p.style.left = Math.max(8, Math.min(e.clientX - host.left + 14, host.width - 274)) + "px";
   p.style.top = Math.max(8, Math.min(e.clientY - host.top + 14, host.height - p.offsetHeight - 10)) + "px";
   p.querySelector(".x").onclick = hidePopup;
 }
