@@ -14,6 +14,9 @@ design (D1 to D25, 2026-11-28) are in the `main` branch history.
 | B5 | Budget | Up to US$ 20/month (unchanged) |
 | B6 | Language | Repository, docs and interface in English; codes on screen in IATA (unchanged) |
 | B7 | Automated checks | `scripts/check.sh` runs on GitHub Actions on every PR and push to `main` (free since the repository is public) |
+| B8 | Wingbits role (first real run, 2026-11-29) | 150 nm per query and 12 requests/min: follows suspected flights (search, autopilot fields, path); OpenSky covers the map |
+| B9 | Planned routes | Daily routes file (Virtual Radar Server standing data, 10,729 Vueling routes) looked up locally; FR24 summary for missing or implausible. The adsb.lol routeset API answered 201 with an empty body |
+| B10 | One-off FR24 cap | `FR24_CAP_OVERRIDES` raises the cap for one UTC day only (2026-11-29: 7,300 after the old system's test spent 5,797) |
 
 ## Kept from the previous design
 

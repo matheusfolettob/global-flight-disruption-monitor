@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # Area searched for positions; split into boxes no larger than the plan allows.
     wingbits_bbox: str = "27,-19,62,33"
 
+    # Routes file (Virtual Radar Server standing data), downloaded once a day
+    routes_url: str = "https://vrs-standing-data.adsb.lol/routes.csv.gz"
+
     # adsb.lol
     adsblol_api_key: SecretStr | None = None
     adsblol_daily_requests: int = 500
@@ -53,6 +56,9 @@ class Settings(BaseSettings):
     # Flightradar24
     fr24_api_token: SecretStr | None = None
     fr24_daily_credit_cap: int = 1500
+    # One-off caps for given UTC days, "YYYY-MM-DD:credits[,YYYY-MM-DD:credits]".
+    # Only that day uses it; every other day goes back to FR24_DAILY_CREDIT_CAP.
+    fr24_cap_overrides: str = ""
 
     # AeroAPI
     aeroapi_key: SecretStr | None = None
@@ -61,6 +67,15 @@ class Settings(BaseSettings):
     @property
     def airlines(self) -> list[str]:
         return [a.strip().upper() for a in self.monitored_airlines.split(",") if a.strip()]
+
+    @property
+    def fr24_overrides(self) -> dict[str, float]:
+        out = {}
+        for item in self.fr24_cap_overrides.split(","):
+            if item.strip():
+                day, credits = item.strip().rsplit(":", 1)
+                out[day.strip()] = float(credits)
+        return out
 
     @property
     def opensky_area(self) -> tuple[float, float, float, float] | None:

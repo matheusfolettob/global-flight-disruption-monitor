@@ -97,7 +97,7 @@ def test_routes_survive_failures():
     adsb = FakeAdsb(fail=True)
     fr24 = FakeFr24(fail=True)
     result = routes.identify({"VLG1": state("VLG1")}, adsb, fr24)
-    assert result.missing == ["VLG1"] and set(result.errors) == {"adsblol", "fr24"}
+    assert result.missing == ["VLG1"] and set(result.errors) == {"routebook", "fr24"}
 
 
 def test_implausible_route_kept_when_fr24_has_nothing():

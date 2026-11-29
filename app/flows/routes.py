@@ -1,8 +1,9 @@
 """Flow 2 — planned origin and destination of each callsign, looked up once.
 
-adsb.lol first (free). Callsigns it does not know, or whose route it marks as not plausible
-for the current position, go to the Flightradar24 flight summary (1 credit per live flight).
-Routes already known are passed in ``known`` and never looked up again.
+Route book first (the daily routes file, looked up locally, free). Callsigns it does not
+know, or whose route does not fit the current position, go to the Flightradar24 flight
+summary (1 credit per live flight). Routes already known are passed in ``known`` and never
+looked up again.
 """
 
 import logging
@@ -38,7 +39,7 @@ def route_from_summary(summary) -> Route | None:
 
 def identify(
     states: dict[str, AircraftState],
-    adsblol=None,
+    book=None,
     fr24=None,
     known: dict[str, Route] | None = None,
     use_fr24_for_implausible: bool = True,
@@ -50,12 +51,12 @@ def identify(
         return result
 
     found: dict[str, Route] = {}
-    if adsblol is not None:
+    if book is not None:
         try:
-            found = adsblol.routes([(cs, s.latitude, s.longitude) for cs, s in todo.items()])
+            found = book.routes([(cs, s.latitude, s.longitude) for cs, s in todo.items()])
         except SourceError as exc:
-            logger.warning("adsb.lol routes failed: %s", exc)
-            result.errors["adsblol"] = str(exc)
+            logger.warning("route book failed: %s", exc)
+            result.errors["routebook"] = str(exc)
 
     for cs, route in found.items():
         if route.plausible is False and use_fr24_for_implausible and fr24 is not None:
@@ -73,7 +74,7 @@ def identify(
             logger.warning("FR24 routes failed: %s", exc)
             result.errors["fr24"] = str(exc)
 
-    # Last resort: keep an implausible adsb.lol route rather than nothing, flagged as such.
+    # Last resort: keep an implausible route-book route rather than nothing, flagged as such.
     for cs, route in found.items():
         result.routes.setdefault(cs, route)
     result.missing = [cs for cs in todo if cs not in result.routes]

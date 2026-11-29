@@ -40,7 +40,13 @@ def build_sources(settings: Settings, transport=None) -> Sources:
     )
     budget.add(wingbits_api.SOURCE, "requests", settings.wingbits_monthly_requests, "month")
     budget.add(adsblol_api.SOURCE, "requests", settings.adsblol_daily_requests, "day")
-    budget.add(fr24_api.SOURCE, "credits", settings.fr24_daily_credit_cap, "day")
+    budget.add(
+        fr24_api.SOURCE,
+        "credits",
+        settings.fr24_daily_credit_cap,
+        "day",
+        overrides=settings.fr24_overrides,
+    )
     budget.add(aeroapi_api.SOURCE, "usd", settings.aeroapi_monthly_cap_usd, "month")
 
     s = Sources(budget=budget)

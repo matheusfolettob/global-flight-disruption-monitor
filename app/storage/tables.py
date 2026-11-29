@@ -34,6 +34,17 @@ class AirportRow(Base):
     longitude: Mapped[float] = mapped_column(Float)
 
 
+class RouteRowTable(Base):
+    """Planned routes of the monitored airlines, from the daily routes file."""
+
+    __tablename__ = "routes"
+    callsign: Mapped[str] = mapped_column(String(12), primary_key=True)
+    airline_icao: Mapped[str | None] = mapped_column(String(4))
+    number: Mapped[str | None] = mapped_column(String(12))
+    airport_codes: Mapped[str] = mapped_column(String(80))
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class FlightRow(Base):
     """One flight per callsign and UTC day."""
 
