@@ -2,22 +2,16 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-
-# Dependências primeiro, numa camada própria: só reinstala quando o pyproject.toml muda.
-# Um pacote "app" vazio basta para o pip resolver as dependências; o código entra depois.
-COPY pyproject.toml README.md ./
-RUN mkdir app && touch app/__init__.py \
-    && pip install --no-cache-dir . \
-    && pip uninstall -y global-flight-disruption-monitor \
-    && rm -rf app build *.egg-info
-
-# Código do projeto (muda a cada git pull, mas copiar é instantâneo).
+COPY pyproject.toml ./
 COPY app ./app
-COPY alembic.ini ./
-COPY migrations ./migrations
-COPY scripts ./scripts
+RUN pip install .
 
-CMD ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Configuration comes only from environment variables (a .env locally, the platform's
+# secret store in the cloud). No file is written inside the container.
+RUN useradd --create-home gfdm
+USER gfdm
+
+CMD ["python", "-m", "app.check"]

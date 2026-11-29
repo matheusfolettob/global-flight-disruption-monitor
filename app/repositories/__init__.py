@@ -1,1 +1,0 @@
-"""Persistência (SQLAlchemy / PostgreSQL)."""

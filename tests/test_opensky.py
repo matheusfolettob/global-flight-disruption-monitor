@@ -1,156 +1,75 @@
-"""OpenSky positions for the hybrid method (no network: httpx MockTransport)."""
-
-import os
-from datetime import UTC, date, datetime, timedelta
-
-import httpx
 import pytest
 
-from app.alerts.live_positions import opensky_allowed
-from app.domain.models import FlightKey
-from app.providers.opensky.client import (
-    OpenSkyClient,
-    credits_per_call,
-    positions_by_callsign,
-)
+from app.sources.http import QuotaExceeded
+from app.sources.opensky import OpenSkyClient, credits_for
 
-NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
-STATE = [
-    "345123",
-    "VLG24CL ",
-    "Spain",
-    1764331190,
-    1764331195,
-    2.1,
-    41.3,
-    10000.0,
-    False,
-    230.0,
-    45.4,
-    -5.0,
-    None,
-    10050.0,
-    None,
-    False,
-    0,
-]
+TOKEN_PATH = "/auth/realms/opensky-network/protocol/openid-connect/token"
+VECTOR = ["3443d1", "VLG24CL ", "Spain", 1764417590, 1764417600, 2.08, 41.3, 3048.0, False,
+          128.6, 270.4, -5.08, None, 3100.0, "7700", False, 0, 3]  # fmt: skip
 
 
-def _http(remaining: str = "3996", status: int = 200) -> httpx.Client:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "token" in str(request.url):
-            return httpx.Response(200, json={"access_token": "abc", "expires_in": 1800})
-        assert request.headers["Authorization"] == "Bearer abc"
-        return httpx.Response(
-            status, json={"states": [STATE]}, headers={"X-Rate-Limit-Remaining": remaining}
-        )
-
-    return httpx.Client(transport=httpx.MockTransport(handler))
+def client(api, budget):
+    api.add("POST", TOKEN_PATH, {"access_token": "tok", "expires_in": 1800})
+    return OpenSkyClient("id", "secret", budget, transport=api.transport)
 
 
-def test_credits_per_call_by_box_area():
-    assert credits_per_call(40, 0, 45, 5) == 1
-    assert credits_per_call(27, -19, 62, 33) == 4
+def test_credits_by_area():
+    assert credits_for((49.7, 3.2, 50.5, 4.6)) == 1
+    assert credits_for((40, 0, 48, 10)) == 2
+    assert credits_for((27, -19, 62, 33)) == 4
+    assert credits_for(None) == 4
 
 
-def test_client_reads_states_and_credits_left():
-    client = OpenSkyClient("id", "secret", http=_http("3996"))
-    states = client.states((27, -19, 62, 33))
-    assert client.remaining == 3996
-    pos = positions_by_callsign(states, ["VLG"])["VLG24CL"]
-    assert (pos.latitude, pos.longitude) == (41.3, 2.1)
-    assert pos.altitude_ft == 32808 and pos.ground_speed_kt == 447 and pos.heading_deg == 45
-    assert positions_by_callsign(states, ["RYR"]) == {}
+def test_states_translates_units_and_filters_airline(api, budget):
+    api.add(
+        "GET",
+        "/api/states/all",
+        {"time": 1764417600, "states": [VECTOR, ["abc123", "RYR1", "IE", 1, 1, 0, 0, 0, False,
+                                                  0, 0, 0, None, 0, None, False, 0]]},
+        headers={"X-Rate-Limit-Remaining": "3990"},
+    )  # fmt: skip
+    c = client(api, budget)
+    states = c.airline_states(["VLG"])
+    assert len(states) == 1
+    s = states[0]
+    assert s.callsign == "VLG24CL" and s.icao24 == "3443d1"
+    assert s.altitude_ft == 10000 and s.ground_speed_kt == 250 and s.heading_deg == 270
+    assert s.vertical_rate_fpm == -1000 and s.emergency_squawk
+    assert api.params() == {}  # world: no area parameters
+    assert c.remaining == 3990
+    assert budget.buckets["opensky"].used == 10  # synced from the header (4000 - 3990)
 
 
-def test_client_marks_zero_left_when_rate_limited():
-    from app.providers.base import ProviderRateLimitedError
-
-    client = OpenSkyClient("id", "secret", http=_http(status=429))
-    with pytest.raises(ProviderRateLimitedError):
-        client.states((27, -19, 62, 33))
-    assert client.remaining == 0
+def test_bbox_is_sent(api, budget):
+    api.add("GET", "/api/states/all", {"states": []})
+    client(api, budget).states((27, -19, 62, 33))
+    assert api.params() == {"lamin": "27", "lomin": "-19", "lamax": "62", "lomax": "33"}
 
 
-def test_daily_reserve_pauses_positions():
-    assert opensky_allowed(None, None, NOW, 4, 200)
-    assert opensky_allowed(204, NOW, NOW, 4, 200)
-    assert not opensky_allowed(203, NOW, NOW, 4, 200)
-    # A count from yesterday (UTC) no longer applies: OpenSky resets at 00:00 UTC.
-    assert opensky_allowed(0, NOW - timedelta(days=1), NOW, 4, 200)
+def test_token_is_reused(api, budget):
+    api.add("GET", "/api/states/all", {"states": []})
+    c = client(api, budget)
+    c.states()
+    c.states()
+    assert sum(1 for r in api.requests if r.url.path == TOKEN_PATH) == 1
 
 
-@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
-def test_hybrid_cycle_stores_positions_and_credits_left():
-    from alembic import command
-    from alembic.config import Config
-    from sqlalchemy import create_engine, select, text
-    from sqlalchemy.orm import Session
-
-    from app.alerts.live_positions import run_opensky_cycle
-    from app.repositories import models as m
-    from app.repositories import runtime
-
-    url = os.environ["TEST_DATABASE_URL"]
-    cfg = Config("alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", url)
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
-    engine = create_engine(url)
-    try:
-        with Session(engine, expire_on_commit=False) as session:
-            bcn = m.Airport(
-                icao_code="LEBL", iata_code="BCN", name="Barcelona", latitude=41.3, longitude=2.08
-            )
-            session.add(bcn)
-            session.flush()
-            flight = m.Flight(
-                airline_code="VLG",
-                flight_number="24CL",
-                operational_date=date(2026, 11, 28),
-                origin_airport_id=bcn.id,
-            )
-            session.add(flight)
-            session.commit()
-            key = FlightKey(
-                airline_code="VLG",
-                flight_number="24CL",
-                operational_date=date(2026, 11, 28),
-                origin_icao="LEBL",
-            )
-            client = OpenSkyClient("id", "secret", http=_http("3990"))
-            n = run_opensky_cycle(
-                session, client, {"VLG24CL": key}, ["VLG"], (27, -19, 62, 33), 200, NOW
-            )
-            assert n == 1
-            assert session.scalar(select(m.FlightPosition.flight_id)) == flight.id
-            assert runtime.opensky_remaining(session) == (3990, NOW)
-            # Below the reserve: skipped without calling OpenSky.
-            runtime.set_value(session, runtime.OPENSKY_REMAINING, "150")
-            session.commit()
-            assert (
-                run_opensky_cycle(session, client, {}, ["VLG"], (27, -19, 62, 33), 200, NOW) is None
-            )
-    finally:
-        with engine.begin() as conn:
-            conn.execute(text("TRUNCATE providers, airports, runtime_settings CASCADE"))
-        engine.dispose()
+def test_expired_token_is_renewed_once(api, budget):
+    api.add("GET", "/api/states/all", None, status=401)
+    api.add("GET", "/api/states/all", {"states": []})
+    client(api, budget).states()
+    assert sum(1 for r in api.requests if r.url.path == TOKEN_PATH) == 2
 
 
-def test_client_renews_token_once_on_401():
-    calls = {"token": 0, "states": 0}
+def test_429_reports_retry_after(api, budget):
+    api.add("GET", "/api/states/all", None, 429, {"X-Rate-Limit-Retry-After-Seconds": "3600"})
+    with pytest.raises(QuotaExceeded) as exc:
+        client(api, budget).states()
+    assert exc.value.retry_after == 3600
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if "token" in str(request.url):
-            calls["token"] += 1
-            return httpx.Response(200, json={"access_token": "abc", "expires_in": 1800})
-        calls["states"] += 1
-        if calls["states"] == 1:
-            return httpx.Response(401)
-        return httpx.Response(200, json={"states": [STATE]})
 
-    client = OpenSkyClient(
-        "id", "secret", http=httpx.Client(transport=httpx.MockTransport(handler))
-    )
-    assert len(client.states((27, -19, 62, 33))) == 1
-    assert calls == {"token": 2, "states": 2}
+def test_budget_stops_before_calling(api, budget):
+    budget.charge("opensky", 3797)  # 3 left above the 200 reserve
+    with pytest.raises(QuotaExceeded):
+        client(api, budget).states()
+    assert not any(r.url.path == "/api/states/all" for r in api.requests)
