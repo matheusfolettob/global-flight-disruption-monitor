@@ -94,3 +94,81 @@ def test_airline_turned_on_gets_an_extra_search_only_if_not_searched_recently(mo
     assert seen == {"extra": ["IBE"], "label": "fr24-extra"}  # VLG was searched 5 min ago
     assert saved == {"searched": ["IBE"]}
     assert worker.extra_tick(Session(), "hybrid", NOW, 15, ["VLG", "IBE"]) is None
+
+
+def test_next_cycle_and_follow_up_times_are_saved_for_the_countdown(monkeypatch):
+    import app.ingestion.worker as w
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+    saved = {}
+
+    class Session:
+        def commit(self):
+            saved["committed"] = True
+
+        def rollback(self):
+            pass
+
+    class Fake:
+        code = "flightradar24"
+
+    worker.providers["flightradar24"] = Fake()
+    monkeypatch.setattr(
+        w.runtime, "save_schedule", lambda s, c, f: saved.update(cycle=c, follow_up=f)
+    )
+    suspects: set = set()
+    monkeypatch.setattr(w, "open_event_external_ids", lambda s, code, states=None: suspects)
+
+    worker.last_method, worker.last_cycle_at = "fr24", NOW
+    worker.save_schedule(Session(), "fr24", 15, NOW + timedelta(minutes=3))
+    assert saved["cycle"] == NOW + timedelta(minutes=15)
+    assert saved["follow_up"] is None  # no flight in possible/confirmed
+
+    suspects.add("abc")
+    worker.last_fast_at = NOW + timedelta(minutes=3)
+    worker.save_schedule(Session(), "fr24", 15, NOW + timedelta(minutes=3))
+    assert saved["follow_up"] == NOW + timedelta(minutes=4)
+
+    # Method just switched: the next tick runs it.
+    worker.save_schedule(Session(), "simulator", 1, NOW + timedelta(minutes=3))
+    assert saved["cycle"] == NOW + timedelta(minutes=4)
+    assert saved["follow_up"] is None
+
+
+def test_restart_waits_for_the_scheduled_cycle_when_the_last_one_is_recent(monkeypatch):
+    """Stop and start 2 min after a cycle: no provider call until last cycle + interval."""
+    import app.ingestion.worker as w
+
+    worker = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+    last = NOW - timedelta(minutes=2)
+    monkeypatch.setattr(w, "last_full_run_at", lambda s, method: last)
+    status = {"VLG": {"searched_at": last.isoformat(), "flights": 1}}
+    monkeypatch.setattr(w.runtime, "airline_status", lambda s: status)
+    suspects: set = set()
+    monkeypatch.setattr(w, "open_event_external_ids", lambda s, code, states=None: suspects)
+
+    class Fake:
+        code = "flightradar24"
+
+    monkeypatch.setattr(worker, "provider_for", lambda method: Fake())
+
+    worker.restore(None, "fr24", 15, ["VLG"], NOW)
+    assert worker.last_cycle_at == last
+    assert not worker.due("fr24", NOW, 15)
+    assert worker.due("fr24", last + timedelta(minutes=15), 15)
+
+    # An airline with no recent search, or a flight to follow every minute: run now.
+    for case in ("airline", "suspect"):
+        fresh = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+        monkeypatch.setattr(fresh, "provider_for", lambda method: Fake())
+        airlines = ["VLG", "AZU"] if case == "airline" else ["VLG"]
+        if case == "suspect":
+            suspects.add("abc")
+        fresh.restore(None, "fr24", 15, airlines, NOW)
+        assert fresh.due("fr24", NOW, 15)
+
+    # Last cycle older than the interval: run now.
+    old = Worker(Settings(_env_file=None, fr24_interval_minutes=15))
+    monkeypatch.setattr(w, "last_full_run_at", lambda s, method: NOW - timedelta(minutes=20))
+    old.restore(None, "fr24", 15, ["VLG"], NOW)
+    assert old.due("fr24", NOW, 15)

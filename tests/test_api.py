@@ -61,6 +61,18 @@ def test_summary_counts_tracked_flights_and_active_alerts(client):
     assert body["last_cycle_status"] == "succeeded"
 
 
+def test_flights_carry_card_details_and_the_position_source(client):
+    flight = client.get("/flights/live?method=all").json()[0]
+    assert flight["callsign"] == flight["airline_code"] + flight["flight_number"]
+    assert flight["aircraft_type"] == "A320"
+    assert flight["registration"] is None  # the simulator sends none
+    assert flight["source"] == "simulator"
+    assert flight["takeoff_at"] is not None
+    assert "vertical_rate_fpm" in flight["position"]
+    alert = client.get("/alerts?status=active").json()[0]
+    assert alert["aircraft_type"] == "A320" and alert["source"] == "simulator"
+
+
 def test_active_alerts_show_confirmed_and_estimated_airports(client):
     items = {a["flight_number"]: a for a in client.get("/alerts?status=active").json()}
     diversion = items[DIVERSION.flight_number]
@@ -271,3 +283,63 @@ def test_airlines_can_be_added_turned_off_and_removed(client, monkeypatch):
     assert client.delete("/airlines/IBE").status_code == 404
     client.patch("/airlines/VLG", json={"enabled": True})
     assert client.get("/flights/live").json()
+
+
+def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(client, monkeypatch):
+    """Azul turned on: its extra search counts in the header right away (not 15 min later)."""
+    import app.api.main as api
+    from app.api import credits
+    from app.core.config import Settings
+    from app.providers.fr24.client import FR24Client
+    from app.repositories import models as m
+    from app.repositories import runtime
+    from app.repositories.queries import summary
+
+    real = Settings(_env_file=None, provider="flightradar24", fr24_api_token="t")
+    monkeypatch.setattr(api, "get_settings", lambda: real)
+    credits._cache.clear()
+    credits._read_at.clear()
+    monkeypatch.setattr(FR24Client, "credits_used", lambda self, period: 138)
+    sessions = app.dependency_overrides[get_session]()
+    session = next(sessions)
+    runtime.save_airlines(session, [{"icao": "VLG", "enabled": True},
+                                    {"icao": "AZU", "enabled": True}])  # fmt: skip
+    client.put("/collection-method", json={"method": "fr24"})
+    before = client.get("/summary").json()  # FR24 read now: 138
+
+    now = datetime.now(UTC)
+    runtime.save_airline_status(session, ["VLG"], {"VLG": 1}, now - timedelta(minutes=5))
+    runtime.save_airline_status(session, ["AZU"], {"AZU": 20}, now)
+    provider_id = session.scalar(text("SELECT id FROM providers LIMIT 1"))
+    run = m.IngestionRun(provider_id=provider_id, started_at=now, finished_at=now,
+                         status="succeeded", flights_requested=20,
+                         collection_method="fr24-extra", credits_estimated=160)  # fmt: skip
+    session.add(run)
+    session.commit()
+
+    body = client.get("/summary").json()
+    assert body["flights_tracked"] == 21  # VY 1 + AZU 20, not the extra run alone
+    assert datetime.fromisoformat(body["last_cycle_at"]) >= now - timedelta(seconds=1)
+    assert body["fr24_credits_24h"] == 138 + 160  # FR24's number lags: our spend added
+    assert body["fr24_credits_24h"] > before["fr24_credits_24h"]
+
+    runtime.save_schedule(session, now + timedelta(minutes=10), None)
+    session.commit()
+    body = client.get("/summary").json()
+    assert datetime.fromisoformat(body["next_cycle_at"]) == now + timedelta(minutes=10)
+    assert body["next_follow_up_at"] is None
+
+    # Turned off: Azul leaves the count.
+    client.patch("/airlines/AZU", json={"enabled": False})
+    assert client.get("/summary").json()["flights_tracked"] == 1
+    assert summary(session).flights_tracked == 20  # no per-airline counts: the last run
+
+    session.delete(run)
+    runtime.set_value(session, runtime.AIRLINE_STATUS, "{}")
+    runtime.set_value(session, runtime.SCHEDULE, "")
+    runtime.save_airlines(session, [{"icao": "VLG", "enabled": True}])
+    session.commit()
+    client.put("/collection-method", json={"method": "simulator"})
+    credits._cache.clear()
+    credits._read_at.clear()
+    sessions.close()

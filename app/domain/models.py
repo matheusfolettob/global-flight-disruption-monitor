@@ -119,6 +119,12 @@ class FlightSnapshot(CanonicalModel):
     actual_arrival_at: UtcDatetime | None = None
     actual_arrival_icao: str | None = None
     position: FlightPosition | None = None
+    callsign: str | None = None
+    registration: str | None = None
+    """Aircraft registration (e.g. "EC-MLD"), as the provider sends it."""
+    aircraft_type: str | None = None
+    """ICAO aircraft type code (e.g. "A320")."""
+    squawk: str | None = None
 
 
 class FlightPlan(CanonicalModel):

@@ -156,6 +156,8 @@ class SimulatorProvider(FlightDataProvider):
             actual_arrival_at=self._at(scenario, arrival_t) if arrival_t is not None else None,
             actual_arrival_icao=view.get("actual_arrival_icao"),
             position=self._position(scenario, t_min) if airborne_or_after else None,
+            callsign=f"{scenario.airline_code}{scenario.flight_number}",
+            aircraft_type="A320",
         )
 
 

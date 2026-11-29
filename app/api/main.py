@@ -53,10 +53,15 @@ def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
     active_method = runtime.active_method(session, settings)
+    enabled = runtime.enabled_airlines(session, settings)
+    flights_by_airline = None
+    if active_method == runtime.FR24:
+        status = runtime.airline_status(session)
+        flights_by_airline = {
+            icao: status[icao].get("flights", 0) for icao in enabled if icao in status
+        }
     result = queries.summary(
-        session,
-        runtime.same_data_methods(active_method),
-        runtime.enabled_airlines(session, settings),
+        session, runtime.same_data_methods(active_method), enabled, flights_by_airline
     )
     # FR24 meter in every method: the number when there is one, else the reason.
     result.fr24_credits_24h = fr24_credits_24h(settings, session)
@@ -65,6 +70,7 @@ def summary(session: SessionDep) -> Summary:
     result.fr24_monthly_allowance = settings.fr24_monthly_allowance or None
     result.fr24_credits_note = fr24_credits_note(settings, session)
     result.collection_method = active_method
+    result.next_cycle_at, result.next_follow_up_at = runtime.schedule(session)
     if runtime.opensky_configured(settings):
         remaining, at = runtime.opensky_remaining(session)
         result.opensky_credits_remaining = remaining

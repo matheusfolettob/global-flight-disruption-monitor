@@ -23,6 +23,8 @@ LIVE = [
         "gspeed": 410,
         "vspeed": -900,
         "squawk": "1234",
+        "type": "A320",
+        "reg": "EC-MLD",
         "timestamp": "2026-11-28T17:59:30Z",
         "source": "ADSB",
         "operating_as": "VLG",
@@ -122,6 +124,13 @@ def test_live_flight_with_changed_destination_becomes_snapshot():
     assert s.provider_reports_diversion is None
     assert s.position.altitude_ft == 21000 and not s.position.on_ground
     assert s.actual_arrival_at is None
+    # Card details, straight from the same live call (no extra credits).
+    assert (s.callsign, s.registration, s.aircraft_type, s.squawk) == (
+        "VLG1234",
+        "EC-MLD",
+        "A320",
+        "1234",
+    )
 
 
 def test_flight_that_left_live_list_is_followed_until_landing():
@@ -338,3 +347,12 @@ def test_extra_search_of_one_airline_does_not_treat_other_flights_as_landed():
     assert paths == ["/api/live/flight-positions/full"]
     assert calls[-1].url.params["operating_as"] == "IBE"
     assert provider.last_counts == {"VLG": 1, "IBE": 0}
+
+
+def test_cycle_credits_are_the_sum_of_all_calls():
+    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], collection="positions")
+    before = provider.credits_spent_total
+    provider.fetch_snapshots(NOW)
+    # Positions full 8 (1 flight) + summary light 1 (live): 9, not just the last call's 1.
+    assert provider.credits_spent_total - before == 9
+    assert provider.client.last_cost == 1

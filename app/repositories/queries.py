@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, select, true
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
 from app.api.schemas import (
@@ -40,15 +41,23 @@ def _airport(a: m.Airport | None) -> AirportOut | None:
 
 
 def summary(
-    session: Session, methods: list[str] | None = None, airlines: list[str] | None = None
+    session: Session,
+    methods: list[str] | None = None,
+    airlines: list[str] | None = None,
+    flights_by_airline: dict[str, int] | None = None,
 ) -> Summary:
+    """flights_by_airline: the last count of each enabled airline (FR24 full search).
+
+    An extra search reads only the airlines just turned on, so its run alone is not
+    the number of flights tracked: the sum per airline is.
+    """
     last_run = session.scalar(
         select(m.IngestionRun)
         .where(
             m.IngestionRun.status != IngestionStatus.RUNNING,
             # The 1-minute follow-up cycles only read a few flights: not a full count.
+            # Extra searches (an airline just turned on) do count as a cycle.
             func.coalesce(m.IngestionRun.collection_method, "").not_like("%-follow-up"),
-            func.coalesce(m.IngestionRun.collection_method, "").not_like("%-extra"),
         )
         .order_by(m.IngestionRun.started_at.desc())
         .limit(1)
@@ -66,11 +75,29 @@ def summary(
         )
     active = session.scalar(active_stmt)
     return Summary(
-        flights_tracked=last_run.flights_requested if last_run else 0,
+        flights_tracked=(
+            sum(flights_by_airline.values())
+            if flights_by_airline
+            else (last_run.flights_requested if last_run else 0)
+        ),
         active_alerts=active or 0,
         last_cycle_at=last_run.finished_at if last_run else None,
         last_cycle_status=last_run.status.value if last_run else None,
+        last_cycle_credits=last_run.credits_estimated if last_run else None,
+        credits_last_hour=session.scalar(
+            select(func.sum(m.IngestionRun.credits_estimated)).where(
+                m.IngestionRun.started_at >= datetime.now(UTC) - timedelta(hours=1)
+            )
+        ),
     )
+
+
+def credits_since(session: Session, since: datetime) -> int:
+    """FR24 credits our own cycles spent since a moment (FR24's meter can lag)."""
+    total = session.scalar(
+        select(func.sum(m.IngestionRun.credits_estimated)).where(m.IngestionRun.started_at >= since)
+    )
+    return int(total or 0)
 
 
 def _base_query():
@@ -97,13 +124,58 @@ def _base_query():
 
 
 def _last_position(session: Session, flight_id: uuid.UUID) -> PositionOut | None:
-    p = session.scalar(
+    p = _last_position_row(session, flight_id)
+    return _position(p) if p else None
+
+
+def _last_position_row(session: Session, flight_id: uuid.UUID) -> m.FlightPosition | None:
+    return session.scalar(
         select(m.FlightPosition)
         .where(m.FlightPosition.flight_id == flight_id)
         .order_by(m.FlightPosition.observed_at.desc())
         .limit(1)
     )
-    return _position(p) if p else None
+
+
+# Short name of the provider of a position, shown on the flight card.
+SOURCE_BY_PROVIDER = {"flightradar24": "fr24", "opensky": "opensky", "simulator": "simulator"}
+
+
+def _provider_sources(session: Session) -> dict[uuid.UUID, str]:
+    return {
+        p.id: SOURCE_BY_PROVIDER.get(p.code, p.code) for p in session.scalars(select(m.Provider))
+    }
+
+
+def _details(session: Session, flight_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """Callsign, registration, aircraft type, squawk, takeoff and ETA from each flight's
+    latest snapshot that has them (one query for all flights)."""
+    if not flight_ids:
+        return {}
+    has_details = func.coalesce(
+        m.FlightSnapshot.registration, m.FlightSnapshot.aircraft_type, m.FlightSnapshot.callsign
+    ).is_not(None)
+    rows = session.scalars(
+        select(m.FlightSnapshot)
+        .where(m.FlightSnapshot.flight_id.in_(flight_ids))
+        .ext(distinct_on(m.FlightSnapshot.flight_id))
+        .order_by(
+            m.FlightSnapshot.flight_id,
+            has_details.desc(),
+            m.FlightSnapshot.observed_at.desc(),
+        )
+    ).all()
+    return {
+        s.flight_id: {
+            "callsign": s.callsign,
+            "registration": s.registration,
+            "aircraft_type": s.aircraft_type,
+            "squawk": s.squawk,
+            "takeoff_at": s.actual_departure_at,
+            "eta": s.estimated_arrival_at,
+        }
+        for s in rows
+    }
 
 
 def _position(p: m.FlightPosition) -> PositionOut:
@@ -115,12 +187,16 @@ def _position(p: m.FlightPosition) -> PositionOut:
         on_ground=p.on_ground,
         ground_speed_kt=p.ground_speed_kt,
         heading_deg=p.heading_deg,
+        vertical_rate_fpm=p.vertical_rate_fpm,
     )
 
 
 def _item(session: Session, row) -> AlertItem:
     alert, event, flight, origin, planned, candidate, landing, last_data_at = row
+    last = _last_position_row(session, flight.id)
     return AlertItem(
+        **_details(session, [flight.id]).get(flight.id, {}),
+        source=_provider_sources(session).get(last.provider_id) if last else None,
         id=alert.id,
         status=alert.status.value,
         airline_code=flight.airline_code,
@@ -143,7 +219,7 @@ def _item(session: Session, row) -> AlertItem:
         closed_at=alert.closed_at,
         closure_reason=event.closure_reason.value if event.closure_reason else None,
         last_data_at=last_data_at,
-        position=_last_position(session, flight.id),
+        position=_position(last) if last else None,
         collection_method=event.collection_method,
     )
 
@@ -288,8 +364,13 @@ def live_flights(
         )
         .order_by(m.Flight.airline_code, m.Flight.flight_number)
     )
+    rows = rows.all()
+    details = _details(session, [r[0].id for r in rows])
+    sources = _provider_sources(session)
     return [
         LiveFlight(
+            **details.get(flight.id, {}),
+            source=sources.get(p.provider_id),
             flight_id=flight.id,
             airline_code=flight.airline_code,
             flight_number=flight.flight_number,

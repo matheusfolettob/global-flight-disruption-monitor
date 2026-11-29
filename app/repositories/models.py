@@ -168,6 +168,8 @@ class IngestionRun(Base):
     error_summary: Mapped[str | None] = mapped_column(Text)
     # Collection method active in this cycle ("fr24", "hybrid", "simulator"): comparison base.
     collection_method: Mapped[str | None] = mapped_column(String(20))
+    # Estimated provider credits of this cycle: the sum of every call it made (FR24 table).
+    credits_estimated: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (Index("ix_ingestion_runs_started_at", "started_at"),)
 
@@ -214,6 +216,10 @@ class FlightSnapshot(Base):
     estimated_arrival_at: Mapped[datetime | None] = _ts(nullable=True)
     actual_arrival_at: Mapped[datetime | None] = _ts(nullable=True)
     actual_arrival_airport_id: Mapped[uuid.UUID | None] = _airport_fk()
+    callsign: Mapped[str | None] = mapped_column(String(12))
+    registration: Mapped[str | None] = mapped_column(String(12))
+    aircraft_type: Mapped[str | None] = mapped_column(String(8))
+    squawk: Mapped[str | None] = mapped_column(String(4))
 
     __table_args__ = (
         # Reprocessar a mesma resposta não duplica o snapshot.

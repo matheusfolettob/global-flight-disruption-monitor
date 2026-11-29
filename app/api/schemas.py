@@ -22,6 +22,25 @@ class PositionOut(BaseModel):
     on_ground: bool | None
     ground_speed_kt: int | None = None
     heading_deg: int | None = None
+    vertical_rate_fpm: int | None = None
+
+
+class FlightDetails(BaseModel):
+    """What the provider says about the flight and the aircraft, from its latest data.
+
+    Each field is null when the provider did not send it."""
+
+    callsign: str | None = None
+    registration: str | None = None
+    """Aircraft registration, e.g. "EC-MLD"."""
+    aircraft_type: str | None = None
+    """ICAO aircraft type code, e.g. "A320"."""
+    squawk: str | None = None
+    takeoff_at: datetime | None = None
+    eta: datetime | None = None
+    """Estimated arrival, as the provider sends it."""
+    source: str | None = None
+    """Where the latest position came from: "fr24", "opensky" or "simulator"."""
 
 
 class Summary(BaseModel):
@@ -45,6 +64,14 @@ class Summary(BaseModel):
     """Why the FR24 meter has no number (no token, usage call failed); None when it has one."""
     collection_method: str | None = None
     """Collection method the next cycle uses: fr24, hybrid or simulator."""
+    last_cycle_credits: int | None = None
+    """Estimated FR24 credits of the last full cycle: the sum of all its calls."""
+    credits_last_hour: int | None = None
+    """Estimated FR24 credits of every cycle in the last hour, 1-minute follow-ups included."""
+    next_cycle_at: datetime | None = None
+    """When the worker runs the next full cycle (UTC); in the past: on the next 1-minute tick."""
+    next_follow_up_at: datetime | None = None
+    """Next 1-minute follow-up of flights in possible/confirmed diversion; None when none."""
     opensky_credits_remaining: int | None = None
     """OpenSky credits left today (X-Rate-Limit-Remaining of the last call); None if unknown."""
     opensky_daily_credits: int | None = None
@@ -54,7 +81,7 @@ class Summary(BaseModel):
     opensky_remaining_at: datetime | None = None
 
 
-class AlertItem(BaseModel):
+class AlertItem(FlightDetails):
     id: uuid.UUID
     status: str
     airline_code: str
@@ -107,7 +134,7 @@ class AlertDetail(AlertItem):
     evidence: list[EvidenceOut]
 
 
-class LiveFlight(BaseModel):
+class LiveFlight(FlightDetails):
     """A flight that is airborne in its latest data, for the dashboard map (all tracked flights)."""
 
     flight_id: uuid.UUID

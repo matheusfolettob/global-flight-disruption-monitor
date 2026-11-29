@@ -91,6 +91,24 @@ def _save_fr24_usage(provider: FlightDataProvider, session, now: datetime) -> No
     session.commit()
 
 
+def last_full_run_at(session, method: str) -> datetime | None:
+    """Start of the last finished full cycle of a method (not a follow-up or extra search)."""
+    from sqlalchemy import select
+
+    from app.domain.enums import IngestionStatus
+    from app.repositories import models as m
+
+    return session.scalar(
+        select(m.IngestionRun.started_at)
+        .where(
+            m.IngestionRun.collection_method == method,
+            m.IngestionRun.status != IngestionStatus.RUNNING,
+        )
+        .order_by(m.IngestionRun.started_at.desc())
+        .limit(1)
+    )
+
+
 class Worker:
     """Runs the cycle of the method picked in the dashboard, at that method's interval.
 
@@ -123,10 +141,13 @@ class Worker:
     def tick(self, now: datetime | None = None) -> CycleResult | None:
         now = now or datetime.now(UTC)
         session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
+        method = interval = None
         try:
             method = runtime.active_method(session, self.settings)
             interval = runtime.interval_minutes(session, self.settings, method)
             airlines = runtime.enabled_airlines(session, self.settings)
+            if self.last_cycle_at is None:
+                self.restore(session, method, interval, airlines, now)
             if not self.due(method, now, interval):
                 return self.extra_tick(session, method, now, interval, airlines) or self.fast_tick(
                     session, method, now
@@ -160,7 +181,64 @@ class Worker:
             logger.exception("Ciclo falhou")
             return None
         finally:
+            if method is not None:
+                self.save_schedule(session, method, interval, now)
             session.close()
+
+    def restore(
+        self, session, method: str, interval: int, airlines: list[str], now: datetime
+    ) -> None:
+        """After a stop/start, wait for last cycle + interval instead of calling the provider
+        right away, when the last cycle of this method is recent enough.
+
+        Runs at once anyway when an enabled airline has no search within the interval, or a
+        flight is in possible/confirmed diversion: its 1-minute follow-up needs the flight
+        index that only a full cycle rebuilds."""
+        last = last_full_run_at(session, method)
+        if last is None or now - last >= timedelta(minutes=interval, seconds=-30):
+            return
+        if method == runtime.FR24:
+            status = runtime.airline_status(session)
+            for icao in airlines:
+                searched = (status.get(icao) or {}).get("searched_at")
+                if not searched or now - datetime.fromisoformat(searched) >= timedelta(
+                    minutes=interval
+                ):
+                    return
+            provider = self.provider_for(method)
+            if open_event_external_ids(session, provider.code, ["possible", "confirmed"]):
+                return
+        self.last_method, self.last_cycle_at = method, last
+        logger.info(
+            "Last %s cycle ran at %s UTC: next one at %s UTC, not now",
+            method,
+            f"{last:%H:%M}",
+            f"{last + timedelta(minutes=interval):%H:%M}",
+        )
+
+    def save_schedule(self, session, method: str, interval: int, now: datetime) -> None:
+        """When the next full cycle and the next 1-minute follow-up run, for the dashboard's
+        countdown (the API runs in another process and cannot read the scheduler)."""
+        try:
+            if method == self.last_method and self.last_cycle_at is not None:
+                next_cycle = self.last_cycle_at + timedelta(minutes=interval)
+            else:  # just switched: the next tick runs it
+                next_cycle = now + timedelta(minutes=TICK_MINUTES)
+            next_follow_up = None
+            fast = self.settings.fr24_fast_interval_minutes
+            provider = self.providers.get("flightradar24")
+            if method == runtime.FR24 and fast > 0 and provider is not None:
+                suspects = open_event_external_ids(
+                    session, provider.code, ["possible", "confirmed"]
+                )
+                if suspects:
+                    next_follow_up = (self.last_fast_at or now) + timedelta(minutes=fast)
+                    next_follow_up = max(next_follow_up, now + timedelta(minutes=TICK_MINUTES))
+            runtime.save_schedule(session, next_cycle, next_follow_up)
+            session.commit()
+        except Exception:  # the countdown never breaks a cycle
+            session.rollback()
+            logger.exception("Could not save the next cycle time")
 
     def extra_tick(
         self, session, method: str, now: datetime, interval: int, airlines: list[str]

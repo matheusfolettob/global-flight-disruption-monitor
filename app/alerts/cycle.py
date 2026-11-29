@@ -98,6 +98,7 @@ def run_cycle(
     session.add(run)
     session.flush()
 
+    spent_before = getattr(provider, "credits_spent_total", None)
     try:
         snapshots = provider.fetch_snapshots(now)
     except ProviderError as exc:
@@ -130,6 +131,8 @@ def run_cycle(
     result.events_expired = _expire_stale_events(session, airports, now, settings)
 
     run.finished_at = now
+    if spent_before is not None:
+        run.credits_estimated = provider.credits_spent_total - spent_before
     run.flights_requested = result.snapshots_received
     run.snapshots_stored = result.snapshots_stored
     run.error_count = len(result.errors)
@@ -142,13 +145,15 @@ def run_cycle(
         run.status = IngestionStatus.FAILED
     session.commit()
     logger.info(
-        "Ciclo: provedor=%s snapshots=%d novos=%d eventos_alterados=%d expirados=%d erros=%d",
+        "Ciclo: provedor=%s snapshots=%d novos=%d eventos_alterados=%d expirados=%d erros=%d "
+        "creditos=%s",
         provider.code,
         result.snapshots_received,
         result.snapshots_stored,
         result.events_changed,
         result.events_expired,
         len(result.errors),
+        run.credits_estimated,
     )
     return result
 
@@ -336,6 +341,10 @@ def _insert_snapshot(
             estimated_arrival_at=s.estimated_arrival_at,
             actual_arrival_at=s.actual_arrival_at,
             actual_arrival_airport_id=airports.id(s.actual_arrival_icao),
+            callsign=s.callsign,
+            registration=s.registration,
+            aircraft_type=s.aircraft_type,
+            squawk=s.squawk,
         )
         .on_conflict_do_nothing(index_elements=["flight_id", "provider_id", "observed_at"])
         .returning(m.FlightSnapshot.id)
