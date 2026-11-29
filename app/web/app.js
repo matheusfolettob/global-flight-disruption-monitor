@@ -184,10 +184,11 @@ const ivs = {}; // option id -> interval typed in the dialog
 const FR24_SHARED = ["fr24", "hybrid"]; // both FR24 methods share one interval
 const optOf = (id) => S.methods.options.find((o) => o.id === id);
 const hasIv = (o) => o && o.interval_minutes != null;
-// Live estimate while typing: fr24 ≈ 100 credits per cycle; hybrid barely depends on it.
+// Live estimate while typing, scaled from the API's own figure at the saved interval,
+// so the dashboard never hard-codes FR24 prices. Hybrid barely depends on the interval.
 function estimate(o, iv) {
   if (!o || o.fr24_credits_per_day == null) return null;
-  if (o.id === "fr24" && iv) return Math.round(100 * (1440 / iv));
+  if (o.id === "fr24" && iv && o.interval_minutes) return Math.round(o.fr24_credits_per_day * (o.interval_minutes / iv));
   return o.fr24_credits_per_day;
 }
 function openMethods() {
