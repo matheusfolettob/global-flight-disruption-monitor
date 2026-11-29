@@ -18,7 +18,10 @@ services:
     ports:
       - "127.0.0.1:5433:5432"  # for a SQL client on the Mac; 5433 avoids a local Postgres
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # "data", not "pgdata": the previous system left its own database in
+      # <project>_pgdata (schema 0006). That volume is left untouched; remove it with
+      # docker volume rm global-flight-disruption-monitor_pgdata once it is not needed.
+      - data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gfdm"]
       interval: 5s
@@ -54,4 +57,4 @@ services:
         condition: service_completed_successfully
 
 volumes:
-  pgdata:
+  data:

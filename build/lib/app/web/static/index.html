@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Disruption Monitor</title>
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="icon" href="/static/favicon.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="theme-color" content="#1f5fa8">
+<meta name="apple-mobile-web-app-title" content="Disruptions">
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operations board, calm until something diverts
+   IDEA an aeronautical chart: chart-blue ink, magenta for what needs attention
+   PICTURE the live map of the airline's aircraft, alerts drawn on it
+   COLOUR white chart ground, chart blue, magenta (confirmed), orange (possible)
+   TYPE Barlow Condensed signage + Barlow text
+   LAYOUT status bar, KPI row, map left and alerts right, sources below; stacked on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0c1722);--ink:light-dark(#0f2a44,#e4eef7);--soft:light-dark(#4d6680,#9fb4c8);--blue:light-dark(#1f5fa8,#7fb2ea);--mag:light-dark(#c2185b,#ff6fa5);--orange:light-dark(#d9730d,#ffa94d);--green:light-dark(#2f7d4f,#6fd39a);--panel:light-dark(#eef4fa,#132434);--line:light-dark(#cfdeec,#264057)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Barlow,system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:14px max(2vw,14px);border-bottom:1px solid var(--line)}
+h1{font:700 26px/1 "Barlow Condensed",sans-serif;margin:0}
+.status{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--soft)}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--green)}
+.dot.stale{background:var(--mag)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:10px;padding:12px max(2vw,14px)}
+.kpis div{border-top:3px solid var(--blue);padding-top:6px}
+.kpis b{display:block;font:700 30px/1 "Barlow Condensed",sans-serif}
+.kpis b.alert{color:var(--mag)}
+.kpis span{font-size:13px;color:var(--soft)}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;padding:0 max(2vw,14px)}
+#map{height:min(70vh,640px);border:1px solid var(--line);border-radius:8px}
+aside{display:flex;flex-direction:column;min-height:0;max-height:min(70vh,640px)}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs button{font:600 14px Barlow,sans-serif;padding:8px 14px;min-height:40px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:var(--bg)}
+#list{overflow:auto;display:flex;flex-direction:column;gap:8px}
+.card{all:unset;box-sizing:border-box;display:block;cursor:pointer;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--orange);border-radius:6px}
+.card.confirmed,.card.landed{border-left-color:var(--mag)}
+.card.closed{border-left-color:var(--soft);opacity:.8}
+.card:focus-visible{outline:3px solid var(--mag)}
+.card .top{display:flex;justify-content:space-between;gap:8px}
+.card b{font:700 18px/1.2 "Barlow Condensed",sans-serif}
+.route{font:600 16px/1.3 "Barlow Condensed",sans-serif}
+.est{color:var(--orange)}
+.badge{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+.meta{font-size:13px;color:var(--soft)}
+.empty{padding:20px;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:8px}
+#detail{display:none;overflow:auto}
+#detail.open{display:block}
+#detail h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:6px 0}
+#detail h3{font-size:15px;margin:14px 0 6px}
+.back{font:600 14px Barlow,sans-serif;background:none;border:0;color:var(--blue);cursor:pointer;padding:6px 0;min-height:36px}
+ol.tl{list-style:none;margin:0;padding:0 0 0 14px;border-left:3px solid var(--line)}
+ol.tl li{margin:0 0 10px;position:relative}
+ol.tl li::before{content:"";position:absolute;left:-21px;top:6px;width:11px;height:11px;border-radius:50%;background:var(--blue)}
+section.sources{padding:14px max(2vw,14px) 24px}
+section.sources h2{font:700 20px/1 "Barlow Condensed",sans-serif;margin:6px 0 10px}
+.src{display:grid;grid-template-columns:8em minmax(0,1fr) minmax(max-content,16em);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.bar{height:10px;background:var(--panel);border-radius:5px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--blue)}
+.bar i.hot{background:var(--mag)}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.errors{color:var(--mag);font-size:13px;margin-top:8px}
+.plane{color:var(--blue)}.plane.possible{color:var(--orange)}.plane.confirmed,.plane.landed{color:var(--mag)}
+.leaflet-tooltip{font:14px Barlow,sans-serif}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}aside{max-height:none}#map{height:55vh}.src{grid-template-columns:6em minmax(0,1fr) max-content}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Flight Disruption Monitor</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">Loading…</span></div>
+</header>
+<div class="kpis" id="kpis"></div>
+<main>
+  <div id="map" role="region" aria-label="Map of monitored aircraft"></div>
+  <aside>
+    <div id="lists">
+      <div class="tabs"><button id="t-open" aria-pressed="true">Open alerts</button><button id="t-recent" aria-pressed="false">Last 7 days</button></div>
+      <div id="list"></div>
+    </div>
+    <div id="detail"></div>
+  </aside>
+</main>
+<section class="sources"><h2>Sources · spending this period</h2><div id="sources"></div><div class="errors" id="errors"></div></section>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const get=u=>fetch(u).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()});
+const utc=iso=>iso?new Date(iso).toISOString().slice(11,16)+' UTC':'–';
+const ago=iso=>{if(!iso)return'never';const m=Math.round((Date.now()-new Date(iso))/60000);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
+const color=v=>{const el=document.createElement('i');el.style.color=`var(${v})`;document.body.appendChild(el);const c=getComputedStyle(el).color;el.remove();return c};
+const BASIS={inferred:'estimated',observed:'seen on the ground',provider:'reported by provider'};
+const dark=matchMedia('(prefers-color-scheme: dark)').matches;
+const hasMap=typeof L!=='undefined';
+let map=null,planes=null,focus=null;
+if(hasMap){
+  map=L.map('map',{worldCopyJump:true}).setView([41,2],5);
+  L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,{attribution:'© OpenStreetMap, © CARTO',maxZoom:12}).addTo(map);
+  planes=L.layerGroup().addTo(map); focus=L.layerGroup().addTo(map);
+}else{$('map').innerHTML='<div class="empty" style="margin:20px">Map unavailable: the map library did not load. Alerts and sources still update.</div>'}
+let tab='open', openId=null, fitted=false;
+
+const icon=f=>hasMap&&L.divIcon({className:'',iconSize:[22,22],iconAnchor:[11,11],html:`<svg class="plane ${esc(f.event||'')}" width="22" height="22" viewBox="0 0 24 24" style="transform:rotate(${Number(f.heading)||0}deg)"><path fill="currentColor" stroke="${dark?'#0c1722':'#fff'}" stroke-width="1" d="M12 2l2.2 7.5 7.8 4v2l-7.8-2.3-.7 5.3 2.5 1.8v1.7L12 21l-4 1v-1.7l2.5-1.8-.7-5.3L2 15.5v-2l7.8-4z"/></svg>`});
+
+async function loadSummary(){
+  const s=await get('/api/summary');
+  const c=s.last_cycle, stale=!c||(Date.now()-new Date(c.started_at))>s.interval_seconds*2500;
+  $('dot').className='dot'+(stale?' stale':'');
+  $('status').textContent=c?`${stale?'Stalled':'Live'} · last cycle ${ago(c.started_at)} (${utc(c.started_at)}) via ${c.source||'no source'} · ${s.airlines.join(', ')}`:'No cycle yet: is the worker running?';
+  const k=[[c?c.aircraft:0,'aircraft in the air now',''],[s.open_events,'open alerts',s.open_events?'alert':''],[s.flights_today,'flights seen today',''],[s.cycles_24h,'cycles in 24 h','']];
+  $('kpis').innerHTML=k.map(([b,t,cl])=>`<div><b class="${cl}">${esc(b)}</b><span>${esc(t)}</span></div>`).join('');
+  $('sources').innerHTML=s.spend.map(x=>{const pct=x.limit?Math.min(100,x.used/x.limit*100):0;const fmt=v=>x.unit==='usd'?'US$ '+Number(v).toFixed(2):Math.round(v).toLocaleString('en');
+    return `<div class="src"><span>${esc(x.source)}${x.configured?'':' <span class="meta">(no key)</span>'}</span><div class="bar"><i class="${pct>80?'hot':''}" style="width:${pct.toFixed(1)}%"></i></div><span class="num">${fmt(x.used)} / ${fmt(x.limit)} ${esc(x.unit==='usd'?'':x.unit)} · ${esc(x.period)}</span></div>`}).join('');
+  const errs=c?Object.entries(c.errors):[];
+  $('errors').textContent=errs.length?'Last cycle: '+errs.map(([k,v])=>`${k}: ${v}`).join(' · '):'';
+}
+
+async function loadLive(){
+  const flights=await get('/api/live');
+  if(!hasMap)return;
+  planes.clearLayers();
+  for(const f of flights){
+    L.marker([f.lat,f.lon],{icon:icon(f),zIndexOffset:f.event?1000:0}).bindTooltip(`<b>${esc(f.flight_number||f.callsign)}</b> ${esc(f.origin||'?')} → ${esc(f.destination||'?')}<br>${f.on_ground?'on the ground':esc((f.altitude_ft??'–')+' ft · '+(f.speed_kt??'–')+' kt')}${f.event?'<br><b>'+esc(f.event)+'</b>':''}`).addTo(planes);
+  }
+  if(!fitted&&flights.length){map.fitBounds(L.latLngBounds(flights.map(f=>[f.lat,f.lon])).pad(.15));fitted=true}
+}
+
+function card(e){
+  const alt=e.airport?`<span class="${e.basis==='inferred'?'est':''}">${esc(e.airport)}${e.basis==='inferred'?' (estimated)':''}</span>`:'?';
+  const label=e.kind==='return_to_origin'?'Return to origin':'Diversion';
+  return `<button class="card ${esc(e.state)}" data-id="${e.id}"><div class="top"><b>${esc(e.flight_number||e.callsign)}</b><span class="badge">${esc(e.state)}</span></div>
+  <div class="route">${esc(e.origin||'?')} → <s>${esc(e.planned||'?')}</s> → ${alt}</div>
+  <div class="meta">${label} · ${esc(BASIS[e.basis]||'')} · confidence ${esc(e.band)} · opened ${utc(e.opened_at)}</div></button>`;
+}
+
+async function loadList(){
+  const ev=await get('/api/events?status='+tab);
+  $('list').innerHTML=ev.length?ev.map(card).join(''):`<div class="empty">${tab==='open'?'No open alerts. Every monitored flight is heading to its planned destination.':'No alerts in the last 7 days.'}</div>`;
+}
+
+async function openDetail(id,refit=true){
+  const e=await get('/api/events/'+id); openId=id;
+  $('lists').style.display='none'; const d=$('detail'); d.className='open';
+  const hist=(e.history||[]).slice().reverse().map(h=>`<li><b>${esc(h.state)}</b> ${h.airport?'· '+esc(h.airport):''} · ${utc(h.at)}<div class="meta">${esc((h.reasons||[]).join('; '))}</div></li>`).join('');
+  const evid=(e.evidence||[]).map(x=>`<li>${esc(x.description)} <span class="meta">· ${esc(x.source||'')} · ${utc(x.at)}</span></li>`).join('');
+  d.innerHTML=`<button class="back" id="back">← All alerts</button>
+  <h2>${esc(e.flight_number||e.callsign)} · ${esc(e.origin||'?')} → ${esc(e.planned||'?')}</h2>
+  <div class="route">${e.kind==='return_to_origin'?'Return to origin':'Diversion'} to <span class="${e.basis==='inferred'?'est':''}">${esc(e.airport||'?')}${e.basis==='inferred'?' (estimated)':''}</span> <span class="badge">${esc(e.state)}</span></div>
+  <p class="meta">Airport ${esc(BASIS[e.basis]||'')} · confidence ${esc(e.band)} (${esc(e.confidence)}) · callsign ${esc(e.callsign)} · last data ${ago(e.last_data_at)}${e.landed?` · landed at ${esc(e.landed)} ${utc(e.landed_at)}`:''}</p>
+  <h3>Timeline</h3><ol class="tl">${hist||'<li>No changes yet</li>'}</ol>
+  <h3>Evidence</h3><ul>${evid||'<li>None</li>'}</ul>`;
+  $('back').onclick=closeDetail;
+  if(!hasMap)return;
+  focus.clearLayers();
+  const live=e.track.filter(p=>!p.source.endsWith('-path')).map(p=>[p.lat,p.lon]);
+  const path=e.track.filter(p=>p.source.endsWith('-path')).map(p=>[p.lat,p.lon]);
+  if(path.length)L.polyline(path,{color:color('--soft'),weight:2,dashArray:'4 6'}).addTo(focus);
+  if(live.length)L.polyline(live,{color:color('--mag'),weight:3}).addTo(focus);
+  const pins=[['origin','Origin'],['planned','Planned'],['candidate',e.basis==='inferred'?'Estimated':'Diverted to']];
+  for(const [k,label] of pins){const a=e.airports[k];if(a&&a.lat!=null)L.circleMarker([a.lat,a.lon],{radius:7,color:k==='candidate'?color('--mag'):color('--blue'),weight:3,fillOpacity:.25}).bindTooltip(`${label}: ${esc(a.iata||a.icao)}`,{permanent:true,direction:'right'}).addTo(focus)}
+  const all=[...live,...path,...pins.map(([k])=>e.airports[k]).filter(a=>a&&a.lat!=null).map(a=>[a.lat,a.lon])];
+  if(refit&&all.length)map.fitBounds(L.latLngBounds(all).pad(.2));
+}
+function closeDetail(){openId=null;if(hasMap)focus.clearLayers();$('detail').className='';$('lists').style.display=''}
+
+$('list').addEventListener('click',e=>{const b=e.target.closest('.card');if(b)openDetail(b.dataset.id)});
+for(const t of ['open','recent'])$('t-'+t).onclick=()=>{tab=t;$('t-open').setAttribute('aria-pressed',t==='open');$('t-recent').setAttribute('aria-pressed',t==='recent');loadList()};
+
+async function refresh(){
+  try{await Promise.all([loadSummary(),loadLive(),loadList()]);if(openId)await openDetail(openId,false)}
+  catch(err){$('dot').className='dot stale';$('status').textContent='Cannot reach the monitor ('+err.message+'). Is it running? scripts/start.sh'}
+}
+refresh(); setInterval(refresh,30000);
+}
+</script>
+</body>
+</html>
