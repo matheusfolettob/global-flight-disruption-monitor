@@ -61,6 +61,18 @@ def test_summary_counts_tracked_flights_and_active_alerts(client):
     assert body["last_cycle_status"] == "succeeded"
 
 
+def test_flights_carry_card_details_and_the_position_source(client):
+    flight = client.get("/flights/live?method=all").json()[0]
+    assert flight["callsign"] == flight["airline_code"] + flight["flight_number"]
+    assert flight["aircraft_type"] == "A320"
+    assert flight["registration"] is None  # the simulator sends none
+    assert flight["source"] == "simulator"
+    assert flight["takeoff_at"] is not None
+    assert "vertical_rate_fpm" in flight["position"]
+    alert = client.get("/alerts?status=active").json()[0]
+    assert alert["aircraft_type"] == "A320" and alert["source"] == "simulator"
+
+
 def test_active_alerts_show_confirmed_and_estimated_airports(client):
     items = {a["flight_number"]: a for a in client.get("/alerts?status=active").json()}
     diversion = items[DIVERSION.flight_number]

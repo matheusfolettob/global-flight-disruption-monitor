@@ -22,6 +22,25 @@ class PositionOut(BaseModel):
     on_ground: bool | None
     ground_speed_kt: int | None = None
     heading_deg: int | None = None
+    vertical_rate_fpm: int | None = None
+
+
+class FlightDetails(BaseModel):
+    """What the provider says about the flight and the aircraft, from its latest data.
+
+    Each field is null when the provider did not send it."""
+
+    callsign: str | None = None
+    registration: str | None = None
+    """Aircraft registration, e.g. "EC-MLD"."""
+    aircraft_type: str | None = None
+    """ICAO aircraft type code, e.g. "A320"."""
+    squawk: str | None = None
+    takeoff_at: datetime | None = None
+    eta: datetime | None = None
+    """Estimated arrival, as the provider sends it."""
+    source: str | None = None
+    """Where the latest position came from: "fr24", "opensky" or "simulator"."""
 
 
 class Summary(BaseModel):
@@ -62,7 +81,7 @@ class Summary(BaseModel):
     opensky_remaining_at: datetime | None = None
 
 
-class AlertItem(BaseModel):
+class AlertItem(FlightDetails):
     id: uuid.UUID
     status: str
     airline_code: str
@@ -115,7 +134,7 @@ class AlertDetail(AlertItem):
     evidence: list[EvidenceOut]
 
 
-class LiveFlight(BaseModel):
+class LiveFlight(FlightDetails):
     """A flight that is airborne in its latest data, for the dashboard map (all tracked flights)."""
 
     flight_id: uuid.UUID

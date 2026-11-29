@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, select, true
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, aliased
 
 from app.api.schemas import (
@@ -123,13 +124,58 @@ def _base_query():
 
 
 def _last_position(session: Session, flight_id: uuid.UUID) -> PositionOut | None:
-    p = session.scalar(
+    p = _last_position_row(session, flight_id)
+    return _position(p) if p else None
+
+
+def _last_position_row(session: Session, flight_id: uuid.UUID) -> m.FlightPosition | None:
+    return session.scalar(
         select(m.FlightPosition)
         .where(m.FlightPosition.flight_id == flight_id)
         .order_by(m.FlightPosition.observed_at.desc())
         .limit(1)
     )
-    return _position(p) if p else None
+
+
+# Short name of the provider of a position, shown on the flight card.
+SOURCE_BY_PROVIDER = {"flightradar24": "fr24", "opensky": "opensky", "simulator": "simulator"}
+
+
+def _provider_sources(session: Session) -> dict[uuid.UUID, str]:
+    return {
+        p.id: SOURCE_BY_PROVIDER.get(p.code, p.code) for p in session.scalars(select(m.Provider))
+    }
+
+
+def _details(session: Session, flight_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    """Callsign, registration, aircraft type, squawk, takeoff and ETA from each flight's
+    latest snapshot that has them (one query for all flights)."""
+    if not flight_ids:
+        return {}
+    has_details = func.coalesce(
+        m.FlightSnapshot.registration, m.FlightSnapshot.aircraft_type, m.FlightSnapshot.callsign
+    ).is_not(None)
+    rows = session.scalars(
+        select(m.FlightSnapshot)
+        .where(m.FlightSnapshot.flight_id.in_(flight_ids))
+        .ext(distinct_on(m.FlightSnapshot.flight_id))
+        .order_by(
+            m.FlightSnapshot.flight_id,
+            has_details.desc(),
+            m.FlightSnapshot.observed_at.desc(),
+        )
+    ).all()
+    return {
+        s.flight_id: {
+            "callsign": s.callsign,
+            "registration": s.registration,
+            "aircraft_type": s.aircraft_type,
+            "squawk": s.squawk,
+            "takeoff_at": s.actual_departure_at,
+            "eta": s.estimated_arrival_at,
+        }
+        for s in rows
+    }
 
 
 def _position(p: m.FlightPosition) -> PositionOut:
@@ -141,12 +187,16 @@ def _position(p: m.FlightPosition) -> PositionOut:
         on_ground=p.on_ground,
         ground_speed_kt=p.ground_speed_kt,
         heading_deg=p.heading_deg,
+        vertical_rate_fpm=p.vertical_rate_fpm,
     )
 
 
 def _item(session: Session, row) -> AlertItem:
     alert, event, flight, origin, planned, candidate, landing, last_data_at = row
+    last = _last_position_row(session, flight.id)
     return AlertItem(
+        **_details(session, [flight.id]).get(flight.id, {}),
+        source=_provider_sources(session).get(last.provider_id) if last else None,
         id=alert.id,
         status=alert.status.value,
         airline_code=flight.airline_code,
@@ -169,7 +219,7 @@ def _item(session: Session, row) -> AlertItem:
         closed_at=alert.closed_at,
         closure_reason=event.closure_reason.value if event.closure_reason else None,
         last_data_at=last_data_at,
-        position=_last_position(session, flight.id),
+        position=_position(last) if last else None,
         collection_method=event.collection_method,
     )
 
@@ -314,8 +364,13 @@ def live_flights(
         )
         .order_by(m.Flight.airline_code, m.Flight.flight_number)
     )
+    rows = rows.all()
+    details = _details(session, [r[0].id for r in rows])
+    sources = _provider_sources(session)
     return [
         LiveFlight(
+            **details.get(flight.id, {}),
+            source=sources.get(p.provider_id),
             flight_id=flight.id,
             airline_code=flight.airline_code,
             flight_number=flight.flight_number,

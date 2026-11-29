@@ -216,6 +216,10 @@ class FlightSnapshot(Base):
     estimated_arrival_at: Mapped[datetime | None] = _ts(nullable=True)
     actual_arrival_at: Mapped[datetime | None] = _ts(nullable=True)
     actual_arrival_airport_id: Mapped[uuid.UUID | None] = _airport_fk()
+    callsign: Mapped[str | None] = mapped_column(String(12))
+    registration: Mapped[str | None] = mapped_column(String(12))
+    aircraft_type: Mapped[str | None] = mapped_column(String(8))
+    squawk: Mapped[str | None] = mapped_column(String(4))
 
     __table_args__ = (
         # Reprocessar a mesma resposta não duplica o snapshot.

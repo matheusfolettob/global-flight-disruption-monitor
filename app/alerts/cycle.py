@@ -341,6 +341,10 @@ def _insert_snapshot(
             estimated_arrival_at=s.estimated_arrival_at,
             actual_arrival_at=s.actual_arrival_at,
             actual_arrival_airport_id=airports.id(s.actual_arrival_icao),
+            callsign=s.callsign,
+            registration=s.registration,
+            aircraft_type=s.aircraft_type,
+            squawk=s.squawk,
         )
         .on_conflict_do_nothing(index_elements=["flight_id", "provider_id", "observed_at"])
         .returning(m.FlightSnapshot.id)

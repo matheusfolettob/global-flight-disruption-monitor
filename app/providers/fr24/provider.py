@@ -382,4 +382,14 @@ class Flightradar24Provider(FlightDataProvider):
             actual_arrival_at=landed_at,
             actual_arrival_icao=actual if landed_at else None,
             position=position,
+            callsign=_text(merged.get("callsign"), 12),
+            registration=_text(merged.get("reg"), 12),
+            aircraft_type=_text(merged.get("type"), 8),
+            squawk=_text((live or {}).get("squawk"), 4),
         )
+
+
+def _text(value, size: int) -> str | None:
+    """A provider string, trimmed and upper-cased; None when empty or too long to be real."""
+    text = str(value or "").strip().upper()
+    return text if text and len(text) <= size else None
