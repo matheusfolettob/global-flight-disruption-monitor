@@ -306,3 +306,5 @@ tbody tr:hover td { background: var(--panel-2); }
 .aadd .primary { font: 600 13px var(--body); padding: 9px 16px; border-radius: 8px; cursor: pointer; background: var(--accent); border: 1px solid var(--accent); color: #06121F; }
 .anote { margin: 0; font: 500 12px var(--mono); color: var(--muted); }
 .anote:empty { display: none; }
+.kpi .month.next { color: var(--accent); font-variant-numeric: tabular-nums; }
+.kpi .month.next.due { color: var(--possible); }

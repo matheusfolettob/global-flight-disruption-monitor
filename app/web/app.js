@@ -122,7 +122,8 @@ function renderTop() {
   $("kpis").innerHTML = `
     <div class="kpi"><label>Tracked flights</label><b>${s.flights_tracked}</b></div>
     <div class="kpi alert"><label>Active alerts</label><b>${s.active_alerts}</b></div>
-    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
+    <div class="kpi ${stale ? "stale" : ""}"><label>Last cycle</label><b>${m == null ? "—" : `${m}<em>min ago</em>`}</b><small class="month next" id="nextc"></small></div>${credits(s)}${openskyKpi(s)}${methodKpi()}`;
+  tick();
   $("n-all").textContent = S.live.length;
   $("n-alert").textContent = S.live.filter((f) => f.alert_id).length;
 }
@@ -769,3 +770,37 @@ setInterval(() => {
   if (S.route.view === "hist") loadHistory();
 }, REFRESH_MS);
 setInterval(renderTop, 15_000);
+
+// Countdown to the next collection cycle. Uses /summary.next_cycle_at when the API sends it,
+// otherwise the last cycle plus the active method's interval.
+let reloadedFor = null;
+function nextCycleAt() {
+  const s = S.summary;
+  if (!s) return null;
+  if (s.next_cycle_at) return new Date(s.next_cycle_at);
+  const opt = S.methods && S.methods.options.find((o) => o.id === S.methods.active);
+  if (!s.last_cycle_at || !opt || opt.interval_minutes == null) return null;
+  return new Date(new Date(s.last_cycle_at).getTime() + opt.interval_minutes * 60000);
+}
+function tick() {
+  const el = $("nextc");
+  if (!el) return;
+  const at = nextCycleAt();
+  if (!at) { el.textContent = ""; return; }
+  const sec = Math.round((at - Date.now()) / 1000);
+  if (sec > 0) {
+    const h = Math.floor(sec / 3600), mm = Math.floor((sec % 3600) / 60), ss = String(sec % 60).padStart(2, "0");
+    el.textContent = `next in ${h ? `${h}:${String(mm).padStart(2, "0")}` : mm}:${ss}`;
+    el.classList.remove("due");
+  } else {
+    el.textContent = sec > -300 ? "next cycle running…" : "next cycle overdue: is the worker running?";
+    el.classList.add("due");
+    // Fetch the new numbers shortly after the cycle should have finished (once per cycle).
+    if (sec <= -20 && reloadedFor !== at.getTime()) { reloadedFor = at.getTime(); loadLive(); loadMethods(); }
+  }
+  if (S.summary && S.summary.next_follow_up_at) {
+    const f = Math.round((new Date(S.summary.next_follow_up_at) - Date.now()) / 1000);
+    if (f > 0 && f < sec) el.textContent += ` · alert check in ${f}s`;
+  }
+}
+setInterval(tick, 1000);
