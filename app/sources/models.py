@@ -42,7 +42,7 @@ class Route:
     """Planned route of a flight, looked up once by callsign."""
 
     callsign: str
-    source: str  # "adsblol" or "fr24"
+    source: str  # "routebook" or "fr24"
     origin: Airport
     destination: Airport
     stops: tuple[Airport, ...] = ()

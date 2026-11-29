@@ -45,14 +45,14 @@ def test_by_callsign_keeps_newest():
 # --- routes ---
 
 
-class FakeAdsb:
+class FakeBook:
     def __init__(self, found=None, fail=False):
         self.found, self.fail, self.asked = found or {}, fail, []
 
     def routes(self, planes):
         self.asked = [p[0] for p in planes]
         if self.fail:
-            raise Unavailable("adsblol", "down")
+            raise Unavailable("routebook", "down")
         return self.found
 
 
@@ -76,33 +76,33 @@ class FakeFr24:
 
 
 def route(cs, plausible=True):
-    return Route(cs, "adsblol", Airport("LEBL"), Airport("LEMD"), plausible=plausible)
+    return Route(cs, "routebook", Airport("LEBL"), Airport("LEMD"), plausible=plausible)
 
 
-def test_routes_adsb_first_fr24_for_missing_and_implausible():
+def test_routes_book_first_fr24_for_missing_and_implausible():
     from app.sources.fr24 import summary_from
 
-    adsb = FakeAdsb({"VLG1": route("VLG1"), "VLG2": route("VLG2", plausible=False)})
+    adsb = FakeBook({"VLG1": route("VLG1"), "VLG2": route("VLG2", plausible=False)})
     fr24 = FakeFr24([summary_from({**LIVE, "callsign": "VLG2"}),
                      summary_from({**LIVE, "callsign": "VLG3", "fr24_id": "z"})])  # fmt: skip
     states = {cs: state(cs) for cs in ("VLG1", "VLG2", "VLG3", "VLG4")}
     result = routes.identify(states, adsb, fr24, known={"VLG4": route("VLG4")})
     assert adsb.asked == ["VLG1", "VLG2", "VLG3"]  # VLG4 already known
     assert fr24.asked == ["VLG2", "VLG3"]
-    assert result.routes["VLG1"].source == "adsblol"
+    assert result.routes["VLG1"].source == "routebook"
     assert result.routes["VLG2"].source == "fr24" and result.routes["VLG3"].fr24_id == "z"
     assert result.missing == []
 
 
 def test_routes_survive_failures():
-    adsb = FakeAdsb(fail=True)
+    adsb = FakeBook(fail=True)
     fr24 = FakeFr24(fail=True)
     result = routes.identify({"VLG1": state("VLG1")}, adsb, fr24)
     assert result.missing == ["VLG1"] and set(result.errors) == {"routebook", "fr24"}
 
 
 def test_implausible_route_kept_when_fr24_has_nothing():
-    adsb = FakeAdsb({"VLG2": route("VLG2", plausible=False)})
+    adsb = FakeBook({"VLG2": route("VLG2", plausible=False)})
     result = routes.identify({"VLG2": state("VLG2")}, adsb, FakeFr24())
     assert result.routes["VLG2"].plausible is False
 

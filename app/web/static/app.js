@@ -18,8 +18,8 @@ const KIND = { diversion: "Diversion", return_to_origin: "Return to origin" };
 const BAND = { low: 1, medium: 2, high: 3 };
 const BASIS = { inferred: "estimated", observed: "seen on the ground", provider: "reported by provider" };
 const CLOSURE = { post_landing_window_elapsed: "30 min after landing", no_landing_reported: "No data for 3 h", dismissed: "Dismissed", route_corrected: "Route was wrong (corrected)" };
-const ROUTE_SOURCE = { fr24: "checked with FR24", routebook: "routes file, unverified", adsblol: "adsb.lol, unverified" };
-const SOURCE = { opensky: "OpenSky", wingbits: "Wingbits", fr24: "FR24", aeroapi: "AeroAPI", adsblol: "adsb.lol" };
+const ROUTE_SOURCE = { fr24: "checked with FR24", routebook: "routes file, unverified" };
+const SOURCE = { opensky: "OpenSky", wingbits: "Wingbits", fr24: "FR24", aeroapi: "AeroAPI" };
 const PLANE = "M0,-11 L2,-4 L10,1 L10,3 L2,1 L1.5,7 L4,9 L4,10.5 L0,9.5 L-4,10.5 L-4,9 L-1.5,7 L-2,1 L-10,3 L-10,1 L-2,-4 Z";
 const MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
 const SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
@@ -415,17 +415,80 @@ $("hbody").addEventListener("click", (e) => {
 });
 function showTab(t) {
   S.tab = t;
-  for (const v of ["live", "hist", "cov"]) {
+  for (const v of ["live", "hist", "cov", "xc"]) {
     $("view-" + v).hidden = t !== v;
     $("tab-" + v).setAttribute("aria-selected", t === v);
   }
   if (t === "hist") loadHistory().catch(() => {});
   else if (t === "cov") loadCoverage().catch(() => {});
+  else if (t === "xc") loadCrosscheck().catch(() => {});
   else { layoutMap(); fit(false); }
 }
 $("tab-live").onclick = () => showTab("live");
 $("tab-hist").onclick = () => showTab("hist");
 $("tab-cov").onclick = () => showTab("cov");
+$("tab-xc").onclick = () => showTab("xc");
+
+// ---------------------------------------------------------------- crosscheck tab (B15)
+const OUTCOME = {
+  detected: ["Detected", "#3ECF8E"], late: ["Late", "var(--possible)"], missed: ["Missed", "var(--confirmed)"],
+  false_alarm: ["False alarm", "var(--confirmed)"], ok: ["OK", "var(--closed)"],
+};
+const CAT = { diverted: "Diverted", returned: "Returned", normal: "Normal" };
+const X = { day: null };
+async function loadCrosscheck() {
+  const runs = await api("/api/crosscheck");
+  $("xcount").textContent = runs.length ? `${runs.length} day${runs.length === 1 ? "" : "s"}` : "";
+  if (!runs.length) {
+    $("xdays").innerHTML = `<div class="empty">No day checked yet. The first check runs after 03:00 UTC for the previous day (service "crosscheck").</div>`;
+    return;
+  }
+  $("xdays").innerHTML = runs.map((r) => `<button class="xd ${X.day === r.day ? "sel" : ""}" data-day="${r.day}">
+    <div class="row"><b>${esc(r.day)} · ${esc(r.airline)}</b><span class="upd">${nf.format(r.flights)} flights${r.complete ? "" : " · incomplete"}</span></div>
+    <div class="xnums"><span>diverted ${r.diverted}</span><span>returned ${r.returned}</span>
+      <span class="g">detected ${r.detected}</span><span class="y">late ${r.late}</span><span class="r">missed ${r.missed}</span><span class="r">false alarms ${r.false_alarms}</span></div>
+    <div class="xnums"><span>coverage ${r.coverage_pct ?? "—"}%</span><span>${r.credits ?? "—"} FR24 credits</span></div>
+  </button>`).join("");
+  if (!X.day) X.day = runs[0].day;
+  loadXDay(runs.find((r) => r.day === X.day) || runs[0]);
+  X.runs = runs;
+}
+$("xdays").addEventListener("click", (e) => {
+  const b = e.target.closest(".xd");
+  if (!b) return;
+  X.day = b.dataset.day;
+  document.querySelectorAll(".xd").forEach((x) => x.classList.toggle("sel", x === b));
+  loadXDay(X.runs.find((r) => r.day === X.day));
+});
+async function loadXDay(run) {
+  const d = await api(`/api/crosscheck/${run.day}`);
+  const events = run.diverted + run.returned;
+  const leads = d.flights.filter((f) => f.outcome === "detected").map((f) => f.lead_minutes).sort((a, b) => a - b);
+  const median = leads.length ? leads[Math.floor(leads.length / 2)] : null;
+  const cb = d.coverage_buckets, tot = Object.values(cb).reduce((a, b) => a + b, 0) || 1;
+  const seg = (v, col, label) => (v ? `<span style="width:${(v / tot) * 100}%;background:${col}" title="${label}: ${v}">${v / tot > 0.07 ? v : ""}</span>` : "");
+  const rows = d.flights.map((f) => {
+    const o = OUTCOME[f.outcome];
+    return `<tr><td>${esc(f.flight || f.callsign)}<br><span class="upd">${esc(f.callsign || "")}</span></td>
+      <td>${esc(f.origin || "?")} → <s>${f.category === "normal" ? "" : esc(f.planned || "?")}</s> ${esc(f.actual || "?")}<br><span class="upd">${esc(CAT[f.category])} · landed ${hm(f.landed_at)}</span></td>
+      <td><span class="pill" style="--state:${o[1]}">${o[0]}</span></td>
+      <td>${f.opened_at ? `${hm(f.opened_at)}${f.lead_minutes != null ? `<br><span class="upd">${f.lead_minutes > 0 ? f.lead_minutes + " min before landing" : Math.abs(f.lead_minutes) + " min after"}</span>` : ""}` : "—"}</td>
+      <td>${f.event_airport ? `${esc(f.event_airport)} ${f.airport_right === true ? "✓" : f.airport_right === false ? "✗" : ""}` : "—"}</td>
+      <td><span class="mini"><i style="width:${f.coverage_pct || 0}%"></i></span>${f.coverage_pct ?? 0}%<br><span class="upd">OS ${f.opensky_points} · WB ${f.wingbits_points}</span></td></tr>`;
+  }).join("");
+  $("xday").innerHTML = `<div class="ch"><h2>${esc(run.day)} · ${esc(run.airline)} · FR24 vs us</h2><span>${run.credits ?? "—"} credits</span></div>
+    <div class="xkpis">
+      <div><label>Diverted + returned (FR24)</label><b>${events}</b></div>
+      <div><label>Detected before landing</label><b style="color:#3ECF8E">${run.detected}${events ? ` / ${events}` : ""}</b></div>
+      <div><label>Median lead time</label><b>${median != null ? median + " min" : "—"}</b></div>
+      <div><label>False alarms</label><b style="color:var(--confirmed)">${run.false_alarms}</b></div>
+    </div>
+    <div class="sect"><h4>How much of each flight our free sources saw (${nf.format(run.flights)} flights)</h4>
+      <div class="cbar">${seg(cb["0"], "var(--confirmed)", "Not seen")}${seg(cb["1-49"], "var(--possible)", "1-49%")}${seg(cb["50-89"], "#74A9FF", "50-89%")}${seg(cb["90-100"], "#3ECF8E", "90-100%")}</div>
+      <div class="xnums" style="margin-top:8px"><span class="r">not seen ${cb["0"]}</span><span class="y">1–49% ${cb["1-49"]}</span><span>50–89% ${cb["50-89"]}</span><span class="g">90–100% ${cb["90-100"]}</span></div>
+    </div>
+    <div class="sect"><h4>Diversions, returns and false alarms</h4>${rows ? `<table class="ht"><thead><tr><th>Flight</th><th>Route (FR24)</th><th>Result</th><th>Our alert</th><th>Our airport</th><th>Seen</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">None that day. ${d.ok_flights} normal flights, no alert.</div>`}</div>`;
+}
 // ---------------------------------------------------------------- coverage tab: world map of cells (B13)
 const CSTAT = {
   opensky_covers: ["OpenSky covers", "#3ECF8E"],

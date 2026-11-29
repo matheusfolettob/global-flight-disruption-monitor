@@ -16,7 +16,7 @@ erDiagram
         string flight_number
         string origin_icao
         string destination_icao "planned"
-        string route_source "adsblol or fr24"
+        string route_source "routebook or fr24"
         bool route_plausible
         string fr24_id
     }
@@ -76,3 +76,13 @@ python -m app.storage.airports      # load OurAirports (public CSV, no key)
 `docker compose up` runs the `migrate` service first (migrations + airports), then the app.
 For commands run on the Mac itself, outside Docker, `DATABASE_URL` points at `localhost`
 instead of `db`.
+
+## Later tables
+
+| Table | Migration | What |
+| --- | --- | --- |
+| `cycles.route_checks` | 0004 | route checks per cycle (B11) |
+| `cycles.coverage` | 0005 | Wingbits requests and grid counts per cycle |
+| `cells`, `cell_flights`, `cell_hours` | 0006 | coverage scope and what each source saw per cell (B13) |
+| `cell_status` | 0007 | validated coverage status per cell (B14) |
+| `crosscheck_runs`, `crosscheck_flights` | 0008 | daily crosscheck against FR24 (B15) |

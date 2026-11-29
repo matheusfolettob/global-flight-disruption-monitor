@@ -64,6 +64,18 @@ The rule (B11): **no alert is opened on information from a weak source alone.**
 Every cycle stores its route checks (`cycles.route_checks`: checked, corrected, held), and the
 dashboard footer shows the last 24 hours.
 
+## Daily crosscheck (B15)
+
+```mermaid
+flowchart LR
+    A[03:00 UTC] --> B[FR24 summary of every Vueling flight of yesterday<br/>15-min windows, ~2 credits per flight]
+    B --> C{FR24 verdict}
+    C --> D[diverted / returned / normal]
+    D --> E[Next to our alert and positions]
+    E --> F[detected + minutes before landing<br/>late / missed / false alarm / ok<br/>% of the flight seen]
+    F --> G[Crosscheck tab]
+```
+
 ## Coverage scope (B13)
 
 ```mermaid

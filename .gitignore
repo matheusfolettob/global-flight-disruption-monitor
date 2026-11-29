@@ -1,7 +1,6 @@
-# Secrets: every .env file stays local, except the template
+# Settings: one local .env (no keys in it; keys are in the macOS Keychain)
 .env
 .env.*
-!.env.example
 
 # Python
 __pycache__/

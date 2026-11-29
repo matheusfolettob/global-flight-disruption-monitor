@@ -1,63 +1,60 @@
 # Global Flight Disruption Monitor
 
-Monitors airline flights and flags when an aircraft stops heading to its planned destination
-(a diversion to another airport or a return to origin).
+Monitors Vueling flights and flags when an aircraft stops heading to its planned destination
+(a diversion to another airport or a return to origin), then checks every day against
+Flightradar24 whether it caught them and how early.
 
 > **Core principle:** always tell a *possible* (inferred) diversion apart from a *confirmed*
 > one. An inferred airport is always shown as "estimated", never as fact.
 
-## Status
-
-Restarting from a lean baseline (2026-11-29). The previous design is in the `main` history.
-
-Done: clients for the five sources and the three flows that connect them (positions, routes,
-confirmation), tested with recorded responses. Running end to end: cycle every 2 minutes, detection, database and dashboard.
-Not yet: simulator.
+**Starting a new session (person or AI)?** Read [CLAUDE.md](CLAUDE.md) first: state, rules,
+and where everything is.
 
 ## How it works
 
-Free ADS-B positions every 2 minutes, the route of each flight looked up once, diversion rules
-on every new position, and paid sources only to confirm suspected flights.
-
 ```mermaid
 flowchart LR
-    A[Positions<br/>OpenSky + Wingbits] --> B[Identify flight<br/>route lookup]
-    B --> C[Detect]
+    A[Positions every 2 min<br/>OpenSky + Wingbits, free] --> B[Route of each flight<br/>routes file, checked with FR24]
+    B --> C[Detect<br/>trajectory, squawk, landing elsewhere]
     C --> D[Confirm suspects<br/>FR24 + AeroAPI]
     D --> E[Alert and dashboard]
+    E --> F[Next day: crosscheck vs FR24<br/>detected? how early?]
 ```
 
-Full flow, steps, data and cost: [docs/architecture.md](docs/architecture.md).
+Full flow, data sources per piece of information and cost: [docs/architecture.md](docs/architecture.md).
+
+## Run it
+
+Docker Desktop open, then:
+
+```bash
+scripts/keys.sh            # the API keys stored in the macOS Keychain (never in a file)
+scripts/start.sh           # database, cycle, crosscheck and dashboard; opens localhost:8000
+scripts/logs.sh            # follow the cycle
+scripts/stop.sh            # stop (data is kept)
+```
+
+Settings are in one `.env` file (no keys in it); every setting and how keys work:
+[docs/configuration.md](docs/configuration.md). Details: [docs/running.md](docs/running.md).
+
+Dashboard tabs: **Live** (map and alerts), **History**, **Coverage** (world map of where the
+free sources see Vueling), **Crosscheck** (each day vs FR24).
 
 ## Docs
 
+- [CLAUDE.md](CLAUDE.md): state of the project and rules for any session
 - [Architecture and flowchart](docs/architecture.md)
+- [Configuration and keys](docs/configuration.md)
 - [Data sources](docs/data-sources.md)
-- [API clients: calls, requests and responses](docs/api-clients.md)
+- [API clients](docs/api-clients.md)
 - [Detection rules](docs/detection.md)
 - [Database](docs/database.md)
-- [Running the monitor](docs/running.md)
-- [Decisions](docs/decisions.md)
+- [Running](docs/running.md)
+- [Decisions B1–B17](docs/decisions.md)
 
-## Configuration
-
-Copy `.env.example` to `.env` and fill in the keys. `.env` never goes to Git.
-`RUN_MODE=simulator` runs the test scenarios without any key.
-
-## Running
-
-**One command:** `scripts/start.sh` (Docker Desktop open, `.env` filled, `RUN_MODE=live`)
-brings up the database, the cycle and the dashboard, and opens http://localhost:8000.
-`scripts/logs.sh` follows the cycle, `scripts/stop.sh` stops everything (data is kept).
-Details: [docs/running.md](docs/running.md).
-
-For development:
+## Development
 
 ```bash
-pip install -e ".[dev]"
-scripts/check.sh        # lint + tests; no test calls a real API (also runs on GitHub
-                        # on every pull request: .github/workflows/check.yml)
-python -m app.check     # which sources the .env configures; no network call
-python -m app.first_run # first real pass through the 5 sources; asks before calling
-docker compose build    # same image locally and in the cloud
+python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"
+scripts/check.sh    # lint + tests; no test calls a real API (also on GitHub for every PR)
 ```

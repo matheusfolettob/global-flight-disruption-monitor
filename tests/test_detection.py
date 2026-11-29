@@ -16,8 +16,8 @@ AIRPORTS = {
     "LERS": Airport("LERS", "REU", "Reus", 41.147, 1.167),
     "LEGE": Airport("LEGE", "GRO", "Girona", 41.901, 2.760),
 }
-BCN_MAD = Route("VLG1234", "adsblol", AIRPORTS["LEBL"], AIRPORTS["LEMD"], flight_number="VLG1234")
-MAD_BCN = Route("VLG2001", "adsblol", AIRPORTS["LEMD"], AIRPORTS["LEBL"], flight_number="VLG2001")
+BCN_MAD = Route("VLG1234", "routebook", AIRPORTS["LEBL"], AIRPORTS["LEMD"], flight_number="VLG1234")
+MAD_BCN = Route("VLG2001", "routebook", AIRPORTS["LEMD"], AIRPORTS["LEBL"], flight_number="VLG2001")
 
 
 def at(lat, lon, minute, on_ground=False, squawk="1000", alt=30000):

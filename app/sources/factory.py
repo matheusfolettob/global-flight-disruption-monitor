@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 
 from app.config import Settings
-from app.sources import adsblol as adsblol_api
 from app.sources import aeroapi as aeroapi_api
 from app.sources import fr24 as fr24_api
 from app.sources import opensky as opensky_api
@@ -16,12 +15,11 @@ class Sources:
     budget: Budget
     opensky: opensky_api.OpenSkyClient | None = None
     wingbits: wingbits_api.WingbitsClient | None = None
-    adsblol: adsblol_api.AdsbLolClient | None = None
     fr24: fr24_api.FR24Client | None = None
     aeroapi: aeroapi_api.AeroApiClient | None = None
 
     def configured(self) -> list[str]:
-        names = ("opensky", "wingbits", "adsblol", "fr24", "aeroapi")
+        names = ("opensky", "wingbits", "fr24", "aeroapi")
         return [n for n in names if getattr(self, n) is not None]
 
 
@@ -39,7 +37,6 @@ def build_sources(settings: Settings, transport=None) -> Sources:
         reserve=settings.opensky_credit_reserve,
     )
     budget.add(wingbits_api.SOURCE, "requests", settings.wingbits_monthly_requests, "month")
-    budget.add(adsblol_api.SOURCE, "requests", settings.adsblol_daily_requests, "day")
     budget.add(
         fr24_api.SOURCE,
         "credits",
@@ -57,9 +54,6 @@ def build_sources(settings: Settings, transport=None) -> Sources:
         )
     if key := _secret(settings.wingbits_api_key):
         s.wingbits = wingbits_api.WingbitsClient(key, budget, transport=transport)
-    s.adsblol = adsblol_api.AdsbLolClient(
-        budget, api_key=_secret(settings.adsblol_api_key), transport=transport
-    )
     if token := _secret(settings.fr24_api_token):
         s.fr24 = fr24_api.FR24Client(token, budget, transport=transport)
     if key := _secret(settings.aeroapi_key):
