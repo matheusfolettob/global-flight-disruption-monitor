@@ -22,6 +22,7 @@
     <div class="kpis" id="kpis"></div>
     <div class="right">
       <div class="clock"><b id="clock">--:--Z</b><span>UTC time</span></div>
+      <button class="sysbtn" id="airbtn" hidden title="Choose which airlines to monitor">Airlines <b id="airn"></b></button>
       <div class="sys">
         <button class="sysbtn" id="sysbtn" aria-expanded="false" aria-controls="sysmenu" title="API status and links"><i class="dot" id="health"></i>System</button>
         <div class="sysmenu" id="sysmenu" hidden>
@@ -97,6 +98,21 @@
     <div class="mwarn" id="mwarn" hidden></div>
     <p class="merr" id="merr" hidden></p>
     <div class="mact"><button value="cancel" class="ghost" id="mcancel">Cancel</button><button value="ok" class="primary" id="mok" disabled>Switch</button></div>
+  </form>
+</dialog>
+<dialog class="mdlg" id="adlg" aria-labelledby="adlg-t">
+  <form method="dialog" id="aform">
+    <h2 id="adlg-t">Airlines</h2>
+    <p class="lead">Which airlines the monitor searches. A switched-off airline leaves the search, the map and the alerts. Changes apply right away: an airline not searched in the last 15 min gets an extra search within a minute.</p>
+    <ul class="alist" id="alist"></ul>
+    <div class="aadd">
+      <input id="acode" list="acat" placeholder="Add by code, e.g. IB or IBE" maxlength="40" autocomplete="off" aria-label="Airline code">
+      <datalist id="acat"></datalist>
+      <button type="button" class="primary" id="aaddbtn">Add</button>
+    </div>
+    <p class="merr" id="aerr" hidden></p>
+    <p class="anote" id="anote"></p>
+    <div class="mact"><button value="close" class="ghost">Done</button></div>
   </form>
 </dialog>
 <script src="vendor/d3.min.js"></script>

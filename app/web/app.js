@@ -40,8 +40,12 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 // The API speaks ICAO; the dashboard shows IATA everywhere (Matheus's choice).
 // Airports carry their IATA code; airlines need this table (ICAO -> IATA).
+// Filled from GET /airlines (list and catalog); VLG→VY is the fallback for older APIs.
 const AIRLINE_IATA = { VLG: "VY" };
-const AIRLINE_ICAO = Object.fromEntries(Object.entries(AIRLINE_IATA).map(([icao, iata]) => [iata, icao]));
+const AIRLINE_ICAO = { VY: "VLG" };
+function learnAirlines(list) {
+  for (const a of list) if (a.icao && a.iata) { AIRLINE_IATA[a.icao] = a.iata; AIRLINE_ICAO[a.iata] = a.icao; }
+}
 const airline = (icao) => AIRLINE_IATA[icao] || icao;
 const iata = (a) => (a ? a.iata || a.icao : "—"); // a few small airports have no IATA code
 const code = (a) => esc(iata(a));
@@ -74,6 +78,8 @@ const S = {
   newSince: new Map(), // id -> when it showed up
   fitted: false,
   methods: null, // GET /collection-method, or null when the API doesn't have it
+  airlines: null, // GET /airlines, or null when the API doesn't have it
+  catalog: [],
 };
 
 // ---------------------------------------------------------------- theme
@@ -277,6 +283,77 @@ $("mform").addEventListener("submit", async (e) => {
     $("mok").disabled = false;
   }
 });
+
+// ---------------------------------------------------------------- airlines
+// GET /airlines may answer a list or {airlines, catalog}; the catalog may also live at /airlines/catalog.
+async function loadAirlines() {
+  try {
+    const r = await api("/airlines");
+    S.airlines = Array.isArray(r) ? r : r.airlines || [];
+    if (!Array.isArray(r) && r.catalog) S.catalog = r.catalog;
+    if (!S.catalog.length) S.catalog = await api("/airlines/catalog").catch(() => []);
+    learnAirlines(S.catalog);
+    learnAirlines(S.airlines);
+  } catch (e) { S.airlines = null; }
+  const on = (S.airlines || []).filter((a) => a.enabled);
+  $("airbtn").hidden = !S.airlines;
+  $("airn").textContent = !on.length ? "none" : on.length <= 3 ? on.map((a) => a.iata || a.icao).join(" ") : `${on.length} on`;
+  if ($("adlg").open) renderAirlines();
+}
+function renderAirlines() {
+  const list = S.airlines || [];
+  $("alist").innerHTML = list.length ? list.map((a) => {
+    const m = ago(a.last_searched_at || a.last_fetched_at);
+    const bits = [
+      a.flights_in_air != null ? `${a.flights_in_air} in the air` : null,
+      a.credits_per_hour != null ? `≈ ${nf.format(a.credits_per_hour)} FR24 credits/h` : null,
+      m != null ? `searched ${agoTxt(m)}` : "not searched yet",
+    ].filter(Boolean).join(" · ");
+    return `<li class="${a.enabled ? "" : "off"}">
+      <label class="tgl"><input type="checkbox" data-icao="${esc(a.icao)}" ${a.enabled ? "checked" : ""} aria-label="Monitor ${esc(a.name || a.icao)}"><i></i></label>
+      <div><b>${esc(a.iata || a.icao)}</b> <span>${esc(a.name || "")}</span><small>${bits}</small></div>
+      <button type="button" class="rm" data-rm="${esc(a.icao)}" aria-label="Remove ${esc(a.name || a.icao)}" title="Remove from the list">×</button></li>`;
+  }).join("") : `<li class="empty">No airlines yet. Add one below.</li>`;
+  const have = new Set(list.map((a) => a.icao));
+  $("acat").innerHTML = S.catalog.filter((c) => !have.has(c.icao)).map((c) => `<option value="${esc(c.iata || c.icao)}">${esc(c.iata || "")} ${esc(c.icao)} · ${esc(c.name)}</option>`).join("");
+  const perH = list.filter((a) => a.enabled && a.credits_per_hour != null).reduce((t, a) => t + a.credits_per_hour, 0);
+  $("anote").textContent = perH ? `Switched-on airlines: ≈ ${nf.format(perH * 24)} FR24 credits/day at the current pace.` : "";
+}
+async function airlineCall(method, path, body) {
+  $("aerr").hidden = true;
+  try {
+    const r = await fetch(path, { method, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(typeof j.detail === "string" ? j.detail : `The API answered ${r.status}.`);
+    }
+    await loadAirlines();
+    renderAirlines();
+    loadLive();
+    return true;
+  } catch (err) {
+    $("aerr").textContent = err.message;
+    $("aerr").hidden = false;
+    renderAirlines();
+    return false;
+  }
+}
+$("airbtn").onclick = () => { $("aerr").hidden = true; renderAirlines(); $("adlg").showModal(); };
+$("alist").addEventListener("change", (e) => {
+  const c = e.target.closest("input[data-icao]");
+  if (c) airlineCall("PATCH", `/airlines/${encodeURIComponent(c.dataset.icao)}`, { enabled: c.checked });
+});
+$("alist").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (b) airlineCall("DELETE", `/airlines/${encodeURIComponent(b.dataset.rm)}`);
+});
+async function addAirline() {
+  const code = $("acode").value.trim().split(/\s+/)[0].toUpperCase();
+  if (!code) return;
+  if (await airlineCall("POST", "/airlines", { code })) $("acode").value = "";
+}
+$("aaddbtn").onclick = addAirline;
+$("acode").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAirline(); } });
 
 // ---------------------------------------------------------------- alert center
 function meter(a) {
@@ -592,7 +669,8 @@ async function loadLive() {
     const [summary, alerts, live] = await Promise.all([api("/summary"), api("/alerts?status=active"), api("/flights/live")]);
     if (S.seen) for (const a of alerts) if (!S.seen.has(a.id)) S.newSince.set(a.id, Date.now());
     S.seen = new Set(alerts.map((a) => a.id));
-    Object.assign(S, { summary, alerts, live });
+    const off = new Set((S.airlines || []).filter((a) => !a.enabled).map((a) => a.icao));
+    Object.assign(S, { summary, alerts: alerts.filter((a) => !off.has(a.airline_code)), live: live.filter((f) => !off.has(f.airline_code)) });
     if (S.focus) {
       if (live.some((f) => f.flight_id === S.focus.flight.flight_id && !f.alert_id)) loadFocusTrack();
       else S.focus = null;
@@ -672,8 +750,10 @@ fetch("world.json")
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
 loadMethods();
+loadAirlines();
 checkHealth();
 setInterval(() => {
+  loadAirlines();
   checkHealth();
   loadLive();
   loadMethods();
