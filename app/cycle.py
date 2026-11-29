@@ -5,6 +5,7 @@
 
 One pass:
 1. Positions of the monitored airlines (OpenSky, Wingbits if it fails).
+1b. Wingbits by region in Brazil, merged with OpenSky, and the two compared (B12).
 2. Routes for callsigns seen for the first time today (route book, FR24 if missing).
 3. Store flights and new positions.
 4. Detection for every flight with a route, and for open events of flights out of sight.
@@ -28,7 +29,8 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.detection.engine import ProviderNews, evaluate, expire
 from app.detection.models import Closure, State
-from app.flows import confirmation, positions, routes, verify
+from app.flows import confirmation, coverage, positions, routes, verify
+from app.sources.convert import callsign_matches
 from app.sources.factory import Sources, build_sources
 from app.sources.models import AircraftState
 from app.sources.routebook import RouteBook
@@ -57,6 +59,8 @@ class CycleState:
     """Flights whose track Wingbits already sent (asked once per flight)."""
     last_prune: datetime | None = None
     last_usage_sync: datetime | None = None
+    wingbits_regions_at: dict[str, datetime] = field(default_factory=dict)
+    """When each Wingbits region was last asked."""
 
 
 def _sync_usage(sources: Sources, st: CycleState, now: datetime, errors: dict) -> None:
@@ -104,6 +108,40 @@ def _check_route(sources: Sources, flight_id: int, route, st: CycleState, now: d
         return None
     st.last_verify[flight_id] = now
     return verify.check_route(route, sources.fr24)
+
+
+def _wingbits_regions(settings, sources: Sources, st: CycleState, collected, now, errors) -> dict:
+    """Wingbits for the Brazilian regions that are due; adds the monitored aircraft to the
+    positions and compares every aircraft with OpenSky's snapshot (B12)."""
+    if sources.wingbits is None:
+        return {}
+    regions = coverage.regions_from(settings.wingbits_regions)
+    bucket = sources.budget.buckets.get("wingbits")
+    stretch = coverage.pace(bucket.used, bucket.limit, now) if bucket else 1.0
+    todo = coverage.due(regions, st.wingbits_regions_at, now, stretch)
+    if not todo:
+        return {}
+    got = coverage.fetch_wingbits(sources.wingbits, todo)
+    if got.error:
+        errors["wingbits:regions"] = got.error
+    if got.requests:
+        for r in todo:
+            st.wingbits_regions_at[r.name] = now
+    if not got.states:
+        return {"regions": got.regions, "requests": got.requests, "stretch": round(stretch, 2)}
+    targets = settings.airlines
+    collected.states.extend(s for s in got.states if callsign_matches(s.callsign, targets))
+    opensky = (
+        sources.opensky.last_states if collected.source == "opensky" and sources.opensky else []
+    )
+    by_region = coverage.compare(opensky, got.states, todo, targets) if opensky else {}
+    return {
+        "regions": got.regions,
+        "requests": got.requests,
+        "stretch": round(stretch, 2),
+        "wingbits_aircraft": len(got.states),
+        "by_region": by_region,
+    }
 
 
 def _confirm(sources: Sources, flight_id: int, event, route, st: CycleState, now: datetime):
@@ -156,6 +194,7 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
 
     collected = positions.collect(settings.airlines, positions.default_fetchers(sources, settings))
     errors.update(collected.errors)
+    cover = _wingbits_regions(settings, sources, st, collected, now, errors)
     latest: dict[str, AircraftState] = collected.by_callsign
 
     with session_scope() as session:
@@ -256,6 +295,7 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
                 aircraft=len(latest),
                 errors=errors,
                 route_checks=checks,
+                coverage=cover,
                 **stats,
             )
         )

@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     wingbits_monthly_requests: int = 30000
     # Area searched for positions; split into boxes no larger than the plan allows.
     wingbits_bbox: str = "27,-19,62,33"
+    wingbits_regions: str = ""
+    """Override region intervals in minutes, e.g. 'Nordeste:10,Norte:0' (B12)."""
 
     # Routes file (Virtual Radar Server standing data), downloaded once a day
     routes_url: str = "https://vrs-standing-data.adsb.lol/routes.csv.gz"

@@ -17,7 +17,8 @@ Calls
   registration, type and operator.
 
 Confirmed on the first real run (2026-11-29): a batch of areas counts as one request; the
-participant plan allows 150 nm per query and 12 requests a minute. Still assumed: ``{id}``
+participant plan allows 150 nm per query and 12 requests a minute; a batch takes up to 80
+areas (100 answered 403). Still assumed: ``{id}``
 in /flights/{id} is the ICAO hex. With 150 nm areas Wingbits cannot cover Europe every
 2 minutes within 30,000 requests a month: it follows suspected flights, OpenSky covers the map.
 """
@@ -40,7 +41,7 @@ from app.sources.models import (
 SOURCE = "wingbits"
 BASE_URL = "https://customer-api.wingbits.com"
 MAX_DETAILS_PER_CALL = 100
-AREAS_PER_BATCH = 10  # not documented; kept small until tested
+AREAS_PER_BATCH = 80  # tested 2026-11-29: 80 accepted, 100 refused (403)
 
 BBox = tuple[float, float, float, float]
 
@@ -184,7 +185,7 @@ class WingbitsClient:
                 out[item.get("alias", "")] = states
         return out
 
-    def flights_in(self, bbox: BBox, default_max_nm: float = 250) -> list[AircraftState]:
+    def flights_in(self, bbox: BBox, default_max_nm: float = 150) -> list[AircraftState]:
         """Every aircraft in ``bbox``, split into boxes the plan accepts, one entry per hex."""
         areas = split_area(bbox, self.max_area_nm or default_max_nm)
         latest: dict[str, AircraftState] = {}
