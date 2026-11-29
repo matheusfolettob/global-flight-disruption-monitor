@@ -125,3 +125,19 @@ class SourceUsageRow(Base):
     used: Mapped[float] = mapped_column(Float, default=0)
     limit: Mapped[float] = mapped_column(Float)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CycleRow(Base):
+    """One pass of the cycle: when, which source answered, counts and errors."""
+
+    __tablename__ = "cycles"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    position_source: Mapped[str | None] = mapped_column(String(12))
+    aircraft: Mapped[int] = mapped_column(Integer, default=0)
+    new_routes: Mapped[int] = mapped_column(Integer, default=0)
+    positions_added: Mapped[int] = mapped_column(Integer, default=0)
+    confirmations: Mapped[int] = mapped_column(Integer, default=0)
+    events_changed: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[dict] = mapped_column(JSON, default=dict)

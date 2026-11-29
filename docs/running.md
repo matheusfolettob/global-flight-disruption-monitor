@@ -1,0 +1,51 @@
+# Running the monitor
+
+```mermaid
+flowchart LR
+    S[scripts/start.sh] --> D[(db<br/>Postgres)]
+    D --> M[migrate<br/>tables, airports, routes]
+    M --> W[worker<br/>cycle every 2 min]
+    M --> WEB[web<br/>dashboard :8000]
+    W --> D
+    WEB --> D
+    S -.opens.-> B[Browser<br/>localhost:8000]
+```
+
+## Every day
+
+| What | Command |
+| --- | --- |
+| Start and open the dashboard | `scripts/start.sh` |
+| Follow the cycle (one line per pass, every alert change) | `scripts/logs.sh` |
+| Stop (data is kept) | `scripts/stop.sh` |
+
+Needs: Docker Desktop open, `.env` with the keys, `RUN_MODE=live`. `start.sh` checks the three
+and says what is missing.
+
+## As an app on the Mac
+
+The dashboard can live in the Dock like an app: open http://localhost:8000 in Safari, then
+**File → Add to Dock**. It opens in its own window with its own icon. In Chrome: menu
+**Cast, save and share → Install page as app**. The monitor itself must be running
+(`scripts/start.sh`) for the window to show data.
+
+## What runs
+
+| Service | What it does |
+| --- | --- |
+| `db` | Postgres 16. Data in the `pgdata` Docker volume; reachable from the Mac on port 5433 |
+| `migrate` | On every start: migrations, OurAirports, the routes file for the monitored airlines |
+| `worker` | `python -m app.cycle`: positions → routes → detection → confirmation, every 2 minutes |
+| `web` | `uvicorn app.web.main:app`: the dashboard and its API on http://localhost:8000 |
+
+## Dashboard
+
+- Status line: last cycle, the source that answered, airlines. Red when the cycle stalls.
+- Map: every monitored aircraft seen in the last 10 minutes; orange = possible, magenta =
+  confirmed. Map tiles come from CARTO/OpenStreetMap (needs internet).
+- Alerts: open, or the last 7 days. An estimated airport is always marked "estimated".
+  Clicking an alert shows its route on the map, the timeline of changes with their reasons,
+  and the evidence.
+- Sources: what each paid source spent this day or month against its cap.
+
+API docs: http://localhost:8000/api/docs. Times on screen are UTC.

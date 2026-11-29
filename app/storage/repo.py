@@ -159,11 +159,19 @@ def add_positions(session: Session, flight_id: int, states: list[AircraftState])
 
 
 def recent_track(
-    session: Session, flight: FlightRow, since: datetime, until: datetime | None = None
+    session: Session,
+    flight: FlightRow,
+    since: datetime,
+    until: datetime | None = None,
+    live_only: bool = True,
 ) -> list[AircraftState]:
+    """Positions since ``since``. ``live_only`` leaves out tracks fetched afterwards
+    (sources ending in "-path"), which the detection must not mix with live points."""
     q = select(PositionRow).where(
         PositionRow.flight_id == flight.id, PositionRow.observed_at >= since
     )
+    if live_only:
+        q = q.where(PositionRow.source.not_like("%-path"))
     if until is not None:
         q = q.where(PositionRow.observed_at <= until)
     rows = session.scalars(q.order_by(PositionRow.observed_at))

@@ -1,0 +1,216 @@
+"""Dashboard: a small read-only API and one page.
+
+    uvicorn app.web.main:app --port 8000      (docker-compose service "web")
+
+Endpoints
+- GET /api/summary          last cycle, counts, spending per source this period
+- GET /api/live             latest position of each monitored flight (last 10 minutes)
+- GET /api/events?status=   open (default) or recent alerts
+- GET /api/events/{id}      one alert: evidence, history, airports and track
+- GET /health               the app and the database answer
+"""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func, select, text
+
+from app.config import get_settings
+from app.sources.factory import build_sources
+from app.storage import repo
+from app.storage.db import session_scope
+from app.storage.tables import AirportRow, CycleRow, EventRow, FlightRow, PositionRow
+
+STATIC = Path(__file__).parent / "static"
+LIVE_MINUTES = 10
+
+app = FastAPI(title="Global Flight Disruption Monitor", docs_url="/api/docs")
+
+
+def _iso(dt):
+    dt = repo.utc(dt)
+    return dt.isoformat() if dt else None
+
+
+def _airport(session, icao: str | None) -> dict | None:
+    if not icao:
+        return None
+    a = session.get(AirportRow, icao)
+    if a is None:
+        return {"icao": icao, "iata": None, "name": None, "lat": None, "lon": None}
+    return {"icao": a.icao, "iata": a.iata, "name": a.name, "lat": a.latitude, "lon": a.longitude}
+
+
+def _code(session, icao: str | None) -> str | None:
+    """IATA on screen; ICAO only when the airport has no IATA code."""
+    a = _airport(session, icao)
+    return (a["iata"] or a["icao"]) if a else None
+
+
+def _event_row(session, e: EventRow) -> dict:
+    return {
+        "id": e.id,
+        "callsign": e.callsign,
+        "flight_number": e.flight_number,
+        "state": e.state,
+        "kind": e.kind,
+        "origin": _code(session, e.origin_icao),
+        "planned": _code(session, e.planned_destination_icao),
+        "airport": _code(session, e.airport_icao),
+        "basis": e.basis,
+        "confidence": round(e.confidence or 0, 2),
+        "band": "high" if e.confidence >= 0.8 else "medium" if e.confidence >= 0.6 else "low",
+        "opened_at": _iso(e.opened_at),
+        "confirmed_at": _iso(e.confirmed_at),
+        "landed_at": _iso(e.landed_at),
+        "landed": _code(session, e.landed_icao),
+        "closed_at": _iso(e.closed_at),
+        "closure": e.closure,
+        "last_data_at": _iso(e.last_data_at),
+    }
+
+
+@app.get("/health")
+def health():
+    with session_scope() as s:
+        s.execute(text("select 1"))
+    return {"ok": True}
+
+
+@app.get("/api/summary")
+def summary():
+    settings = get_settings()
+    now = datetime.now(UTC)
+    with session_scope() as s:
+        last = s.scalar(select(CycleRow).order_by(CycleRow.started_at.desc()).limit(1))
+        day_ago = now - timedelta(hours=24)
+        cycles_24h = s.scalar(select(func.count()).select_from(CycleRow)
+                              .where(CycleRow.started_at >= day_ago)) or 0  # fmt: skip
+        flights_today = s.scalar(select(func.count()).select_from(FlightRow)
+                                 .where(FlightRow.service_date == now.date())) or 0  # fmt: skip
+        sources = build_sources(settings)
+        budget = sources.budget
+        repo.load_budget(s, budget)
+        configured = set(sources.configured())
+        spend = [
+            {"source": name, **b, "configured": name in configured}
+            for name, b in budget.snapshot().items()
+            if name != "adsblol"  # not used by the cycle (routes come from the routes file)
+        ]
+        counts = repo.counts(s)
+        return {
+            "now": now.isoformat(),
+            "airlines": settings.airlines,
+            "interval_seconds": settings.opensky_interval_seconds,
+            "last_cycle": None
+            if last is None
+            else {
+                "started_at": _iso(last.started_at),
+                "source": last.position_source,
+                "aircraft": last.aircraft,
+                "new_routes": last.new_routes,
+                "confirmations": last.confirmations,
+                "events_changed": last.events_changed,
+                "errors": last.errors or {},
+            },
+            "cycles_24h": cycles_24h,
+            "flights_today": flights_today,
+            "open_events": counts["open_events"],
+            "spend": spend,
+        }
+
+
+@app.get("/api/live")
+def live():
+    since = datetime.now(UTC) - timedelta(minutes=LIVE_MINUTES)
+    with session_scope() as s:
+        latest = (
+            select(PositionRow.flight_id, func.max(PositionRow.observed_at).label("t"))
+            .where(PositionRow.observed_at >= since, PositionRow.source.not_like("%-path"))
+            .group_by(PositionRow.flight_id)
+            .subquery()
+        )
+        rows = s.execute(
+            select(PositionRow, FlightRow)
+            .join(
+                latest,
+                (PositionRow.flight_id == latest.c.flight_id)
+                & (PositionRow.observed_at == latest.c.t),
+            )  # fmt: skip
+            .join(FlightRow, FlightRow.id == PositionRow.flight_id)
+        ).all()
+        states = dict(s.execute(select(EventRow.flight_id, EventRow.state)
+                                .where(EventRow.state != "closed")).all())  # fmt: skip
+        out, seen = [], set()
+        for p, f in rows:
+            if f.id in seen:
+                continue
+            seen.add(f.id)
+            out.append({
+                "flight_id": f.id, "callsign": f.callsign, "flight_number": f.flight_number,
+                "origin": _code(s, f.origin_icao), "destination": _code(s, f.destination_icao),
+                "lat": p.latitude, "lon": p.longitude, "altitude_ft": p.altitude_ft,
+                "speed_kt": p.ground_speed_kt, "heading": p.heading_deg, "on_ground": p.on_ground,
+                "squawk": p.squawk, "at": _iso(p.observed_at), "event": states.get(f.id),
+            })  # fmt: skip
+        return out
+
+
+@app.get("/api/events")
+def events(status: str = "open"):
+    with session_scope() as s:
+        q = select(EventRow).order_by(EventRow.opened_at.desc()).limit(200)
+        if status == "open":
+            q = q.where(EventRow.state != "closed")
+        elif status == "recent":
+            q = q.where(EventRow.opened_at >= datetime.now(UTC) - timedelta(days=7))
+        else:
+            raise HTTPException(400, "status must be open or recent")
+        return [_event_row(s, e) for e in s.scalars(q)]
+
+
+@app.get("/api/events/{event_id}")
+def event(event_id: int):
+    with session_scope() as s:
+        e = s.get(EventRow, event_id)
+        if e is None:
+            raise HTTPException(404, "no such alert")
+        flight = s.get(FlightRow, e.flight_id)
+        track = s.scalars(
+            select(PositionRow)
+            .where(PositionRow.flight_id == e.flight_id)
+            .order_by(PositionRow.observed_at)
+        )
+        return {
+            **_event_row(s, e),
+            "registration_hex": flight.icao24 if flight else None,
+            "airports": {
+                "origin": _airport(s, e.origin_icao),
+                "planned": _airport(s, e.planned_destination_icao),
+                "candidate": _airport(s, e.airport_icao),
+            },
+            "evidence": e.evidence or [],
+            "history": [{**h, "airport": _code(s, h.get("airport_icao"))} for h in e.history or []],
+            "track": [
+                {
+                    "lat": p.latitude,
+                    "lon": p.longitude,
+                    "at": _iso(p.observed_at),
+                    "alt": p.altitude_ft,
+                    "source": p.source,
+                    "on_ground": p.on_ground,
+                }
+                for p in track
+            ],  # fmt: skip
+        }
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
