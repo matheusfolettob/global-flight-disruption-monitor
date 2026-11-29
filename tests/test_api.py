@@ -271,3 +271,56 @@ def test_airlines_can_be_added_turned_off_and_removed(client, monkeypatch):
     assert client.delete("/airlines/IBE").status_code == 404
     client.patch("/airlines/VLG", json={"enabled": True})
     assert client.get("/flights/live").json()
+
+
+def test_extra_airline_search_updates_tracked_flights_last_cycle_and_credits(client, monkeypatch):
+    """Azul turned on: its extra search counts in the header right away (not 15 min later)."""
+    import app.api.main as api
+    from app.api import credits
+    from app.core.config import Settings
+    from app.providers.fr24.client import FR24Client
+    from app.repositories import models as m
+    from app.repositories import runtime
+    from app.repositories.queries import summary
+
+    real = Settings(_env_file=None, provider="flightradar24", fr24_api_token="t")
+    monkeypatch.setattr(api, "get_settings", lambda: real)
+    credits._cache.clear()
+    credits._read_at.clear()
+    monkeypatch.setattr(FR24Client, "credits_used", lambda self, period: 138)
+    sessions = app.dependency_overrides[get_session]()
+    session = next(sessions)
+    runtime.save_airlines(session, [{"icao": "VLG", "enabled": True},
+                                    {"icao": "AZU", "enabled": True}])  # fmt: skip
+    client.put("/collection-method", json={"method": "fr24"})
+    before = client.get("/summary").json()  # FR24 read now: 138
+
+    now = datetime.now(UTC)
+    runtime.save_airline_status(session, ["VLG"], {"VLG": 1}, now - timedelta(minutes=5))
+    runtime.save_airline_status(session, ["AZU"], {"AZU": 20}, now)
+    provider_id = session.scalar(text("SELECT id FROM providers LIMIT 1"))
+    run = m.IngestionRun(provider_id=provider_id, started_at=now, finished_at=now,
+                         status="succeeded", flights_requested=20,
+                         collection_method="fr24-extra", credits_estimated=160)  # fmt: skip
+    session.add(run)
+    session.commit()
+
+    body = client.get("/summary").json()
+    assert body["flights_tracked"] == 21  # VY 1 + AZU 20, not the extra run alone
+    assert datetime.fromisoformat(body["last_cycle_at"]) >= now - timedelta(seconds=1)
+    assert body["fr24_credits_24h"] == 138 + 160  # FR24's number lags: our spend added
+    assert body["fr24_credits_24h"] > before["fr24_credits_24h"]
+
+    # Turned off: Azul leaves the count.
+    client.patch("/airlines/AZU", json={"enabled": False})
+    assert client.get("/summary").json()["flights_tracked"] == 1
+    assert summary(session).flights_tracked == 20  # no per-airline counts: the last run
+
+    session.delete(run)
+    runtime.set_value(session, runtime.AIRLINE_STATUS, "{}")
+    runtime.save_airlines(session, [{"icao": "VLG", "enabled": True}])
+    session.commit()
+    client.put("/collection-method", json={"method": "simulator"})
+    credits._cache.clear()
+    credits._read_at.clear()
+    sessions.close()

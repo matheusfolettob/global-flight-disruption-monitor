@@ -40,15 +40,23 @@ def _airport(a: m.Airport | None) -> AirportOut | None:
 
 
 def summary(
-    session: Session, methods: list[str] | None = None, airlines: list[str] | None = None
+    session: Session,
+    methods: list[str] | None = None,
+    airlines: list[str] | None = None,
+    flights_by_airline: dict[str, int] | None = None,
 ) -> Summary:
+    """flights_by_airline: the last count of each enabled airline (FR24 full search).
+
+    An extra search reads only the airlines just turned on, so its run alone is not
+    the number of flights tracked: the sum per airline is.
+    """
     last_run = session.scalar(
         select(m.IngestionRun)
         .where(
             m.IngestionRun.status != IngestionStatus.RUNNING,
             # The 1-minute follow-up cycles only read a few flights: not a full count.
+            # Extra searches (an airline just turned on) do count as a cycle.
             func.coalesce(m.IngestionRun.collection_method, "").not_like("%-follow-up"),
-            func.coalesce(m.IngestionRun.collection_method, "").not_like("%-extra"),
         )
         .order_by(m.IngestionRun.started_at.desc())
         .limit(1)
@@ -66,7 +74,11 @@ def summary(
         )
     active = session.scalar(active_stmt)
     return Summary(
-        flights_tracked=last_run.flights_requested if last_run else 0,
+        flights_tracked=(
+            sum(flights_by_airline.values())
+            if flights_by_airline
+            else (last_run.flights_requested if last_run else 0)
+        ),
         active_alerts=active or 0,
         last_cycle_at=last_run.finished_at if last_run else None,
         last_cycle_status=last_run.status.value if last_run else None,
@@ -77,6 +89,14 @@ def summary(
             )
         ),
     )
+
+
+def credits_since(session: Session, since: datetime) -> int:
+    """FR24 credits our own cycles spent since a moment (FR24's meter can lag)."""
+    total = session.scalar(
+        select(func.sum(m.IngestionRun.credits_estimated)).where(m.IngestionRun.started_at >= since)
+    )
+    return int(total or 0)
 
 
 def _base_query():
