@@ -40,8 +40,12 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 // The API speaks ICAO; the dashboard shows IATA everywhere (Matheus's choice).
 // Airports carry their IATA code; airlines need this table (ICAO -> IATA).
+// Filled from GET /airlines (list and catalog); VLG→VY is the fallback for older APIs.
 const AIRLINE_IATA = { VLG: "VY" };
-const AIRLINE_ICAO = Object.fromEntries(Object.entries(AIRLINE_IATA).map(([icao, iata]) => [iata, icao]));
+const AIRLINE_ICAO = { VY: "VLG" };
+function learnAirlines(list) {
+  for (const a of list) if (a.icao && a.iata) { AIRLINE_IATA[a.icao] = a.iata; AIRLINE_ICAO[a.iata] = a.icao; }
+}
 const airline = (icao) => AIRLINE_IATA[icao] || icao;
 const iata = (a) => (a ? a.iata || a.icao : "—"); // a few small airports have no IATA code
 const code = (a) => esc(iata(a));
@@ -74,6 +78,8 @@ const S = {
   newSince: new Map(), // id -> when it showed up
   fitted: false,
   methods: null, // GET /collection-method, or null when the API doesn't have it
+  airlines: null, // GET /airlines, or null when the API doesn't have it
+  catalog: [],
 };
 
 // ---------------------------------------------------------------- theme
@@ -184,10 +190,11 @@ const ivs = {}; // option id -> interval typed in the dialog
 const FR24_SHARED = ["fr24", "hybrid"]; // both FR24 methods share one interval
 const optOf = (id) => S.methods.options.find((o) => o.id === id);
 const hasIv = (o) => o && o.interval_minutes != null;
-// Live estimate while typing: fr24 ≈ 100 credits per cycle; hybrid barely depends on it.
+// Live estimate while typing, scaled from the API's own figure at the saved interval,
+// so the dashboard never hard-codes FR24 prices. Hybrid barely depends on the interval.
 function estimate(o, iv) {
   if (!o || o.fr24_credits_per_day == null) return null;
-  if (o.id === "fr24" && iv) return Math.round(100 * (1440 / iv));
+  if (o.id === "fr24" && iv && o.interval_minutes) return Math.round(o.fr24_credits_per_day * (o.interval_minutes / iv));
   return o.fr24_credits_per_day;
 }
 function openMethods() {
@@ -277,6 +284,77 @@ $("mform").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------------------------------------------------------------- airlines
+// GET /airlines may answer a list or {airlines, catalog}; the catalog may also live at /airlines/catalog.
+async function loadAirlines() {
+  try {
+    const r = await api("/airlines");
+    S.airlines = Array.isArray(r) ? r : r.airlines || [];
+    if (!Array.isArray(r) && r.catalog) S.catalog = r.catalog;
+    if (!S.catalog.length) S.catalog = await api("/airlines/catalog").catch(() => []);
+    learnAirlines(S.catalog);
+    learnAirlines(S.airlines);
+  } catch (e) { S.airlines = null; }
+  const on = (S.airlines || []).filter((a) => a.enabled);
+  $("airbtn").hidden = !S.airlines;
+  $("airn").textContent = !on.length ? "none" : on.length <= 3 ? on.map((a) => a.iata || a.icao).join(" ") : `${on.length} on`;
+  if ($("adlg").open) renderAirlines();
+}
+function renderAirlines() {
+  const list = S.airlines || [];
+  $("alist").innerHTML = list.length ? list.map((a) => {
+    const m = ago(a.last_searched_at || a.last_fetched_at);
+    const bits = [
+      a.flights_in_air != null ? `${a.flights_in_air} in the air` : null,
+      a.credits_per_hour != null ? `≈ ${nf.format(a.credits_per_hour)} FR24 credits/h` : null,
+      m != null ? `searched ${agoTxt(m)}` : "not searched yet",
+    ].filter(Boolean).join(" · ");
+    return `<li class="${a.enabled ? "" : "off"}">
+      <label class="tgl"><input type="checkbox" data-icao="${esc(a.icao)}" ${a.enabled ? "checked" : ""} aria-label="Monitor ${esc(a.name || a.icao)}"><i></i></label>
+      <div><b>${esc(a.iata || a.icao)}</b> <span>${esc(a.name || "")}</span><small>${bits}</small></div>
+      <button type="button" class="rm" data-rm="${esc(a.icao)}" aria-label="Remove ${esc(a.name || a.icao)}" title="Remove from the list">×</button></li>`;
+  }).join("") : `<li class="empty">No airlines yet. Add one below.</li>`;
+  const have = new Set(list.map((a) => a.icao));
+  $("acat").innerHTML = S.catalog.filter((c) => !have.has(c.icao)).map((c) => `<option value="${esc(c.iata || c.icao)}">${esc(c.iata || "")} ${esc(c.icao)} · ${esc(c.name)}</option>`).join("");
+  const perH = list.filter((a) => a.enabled && a.credits_per_hour != null).reduce((t, a) => t + a.credits_per_hour, 0);
+  $("anote").textContent = perH ? `Switched-on airlines: ≈ ${nf.format(perH * 24)} FR24 credits/day at the current pace.` : "";
+}
+async function airlineCall(method, path, body) {
+  $("aerr").hidden = true;
+  try {
+    const r = await fetch(path, { method, headers: { "Content-Type": "application/json", Accept: "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(typeof j.detail === "string" ? j.detail : `The API answered ${r.status}.`);
+    }
+    await loadAirlines();
+    renderAirlines();
+    loadLive();
+    return true;
+  } catch (err) {
+    $("aerr").textContent = err.message;
+    $("aerr").hidden = false;
+    renderAirlines();
+    return false;
+  }
+}
+$("airbtn").onclick = () => { $("aerr").hidden = true; renderAirlines(); $("adlg").showModal(); };
+$("alist").addEventListener("change", (e) => {
+  const c = e.target.closest("input[data-icao]");
+  if (c) airlineCall("PATCH", `/airlines/${encodeURIComponent(c.dataset.icao)}`, { enabled: c.checked });
+});
+$("alist").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (b) airlineCall("DELETE", `/airlines/${encodeURIComponent(b.dataset.rm)}`);
+});
+async function addAirline() {
+  const code = $("acode").value.trim().split(/\s+/)[0].toUpperCase();
+  if (!code) return;
+  if (await airlineCall("POST", "/airlines", { code })) $("acode").value = "";
+}
+$("aaddbtn").onclick = addAirline;
+$("acode").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addAirline(); } });
+
 // ---------------------------------------------------------------- alert center
 function meter(a) {
   if (a.candidate_confirmed) return `<span class="tag ok">confirmed</span>`;
@@ -363,7 +441,7 @@ function initMap(world) {
   M.over = M.root.append("g");
   M.proj = d3.geoMercator();
   M.path = d3.geoPath(M.proj);
-  M.zoom = d3.zoom().scaleExtent([0.7, 40]).on("zoom", (ev) => {
+  M.zoom = d3.zoom().scaleExtent([1, 160]).on("zoom", (ev) => {
     M.k = ev.transform.k;
     M.root.attr("transform", ev.transform);
     M.over.selectAll(".cs").attr("transform", function () { return `translate(${this.dataset.x},${this.dataset.y}) scale(${1 / M.k})`; });
@@ -382,10 +460,13 @@ function layoutMap() {
   if (!M.svg || !host.clientWidth) return;
   M.W = host.clientWidth;
   M.H = host.clientHeight;
-  // Fixed projection over the outline area (Europe and the Mediterranean); framing is done by zooming.
-  M.proj.fitExtent([[0, 0], [M.W, M.H]], { type: "MultiPoint", coordinates: [[-14, 30], [30, 30], [-14, 58], [30, 58]] });
+  // Fixed projection over the whole world; framing is done by zooming.
+  M.proj.fitExtent([[0, 0], [M.W, M.H]], { type: "MultiPoint", coordinates: [[-180, -56], [180, -56], [-180, 78], [180, 78]] });
+  // Panning stops at the edges of the world (with some room around it).
+  const [[wx0, wy0], [wx1, wy1]] = [M.proj([-180, 78]), M.proj([180, -56])];
+  M.zoom.translateExtent([[Math.min(wx0, 0), Math.min(wy0, 0)], [Math.max(wx1, M.W), Math.max(wy1, M.H)]]);
   M.base.selectAll("*").remove();
-  M.base.append("path").attr("class", "grat").attr("d", M.path(d3.geoGraticule().step([5, 5])()));
+  M.base.append("path").attr("class", "grat").attr("d", M.path(d3.geoGraticule().step([10, 10])()));
   M.base.append("g").selectAll("path").data(M.world.features).join("path").attr("class", "land").attr("d", M.path);
   drawOverlay();
 }
@@ -503,7 +584,7 @@ function fit(animate) {
     const xy = pts.map((p) => M.proj(p));
     const [x0, x1] = d3.extent(xy, (p) => p[0]), [y0, y1] = d3.extent(xy, (p) => p[1]);
     const share = S.route.view === "alert" ? 0.6 : 0.8;
-    const s = Math.max(0.7, Math.min(14, share / Math.max((x1 - x0 || 1) / M.W, (y1 - y0 || 1) / M.H, 0.02)));
+    const s = Math.max(1, Math.min(80, share / Math.max((x1 - x0 || 1) / M.W, (y1 - y0 || 1) / M.H, 0.02)));
     t = d3.zoomIdentity.translate(M.W / 2, M.H / 2).scale(s).translate(-(x0 + x1) / 2, -(y0 + y1) / 2);
   }
   (animate ? M.svg.transition().duration(750) : M.svg).call(M.zoom.transform, t);
@@ -588,7 +669,8 @@ async function loadLive() {
     const [summary, alerts, live] = await Promise.all([api("/summary"), api("/alerts?status=active"), api("/flights/live")]);
     if (S.seen) for (const a of alerts) if (!S.seen.has(a.id)) S.newSince.set(a.id, Date.now());
     S.seen = new Set(alerts.map((a) => a.id));
-    Object.assign(S, { summary, alerts, live });
+    const off = new Set((S.airlines || []).filter((a) => !a.enabled).map((a) => a.icao));
+    Object.assign(S, { summary, alerts: alerts.filter((a) => !off.has(a.airline_code)), live: live.filter((f) => !off.has(f.airline_code)) });
     if (S.focus) {
       if (live.some((f) => f.flight_id === S.focus.flight.flight_id && !f.alert_id)) loadFocusTrack();
       else S.focus = null;
@@ -663,13 +745,15 @@ for (const id of ["f-from", "f-to"]) { $(id).min = oldest; $(id).max = $("f-to")
 $("f-from").addEventListener("change", () => { if ($("f-from").value < oldest) $("f-from").value = oldest; });
 
 route();
-fetch("europe.json")
+fetch("world.json")
   .then((r) => r.json())
   .then((world) => { initMap(world); route(); return loadLive(); })
   .catch(() => { $("map").insertAdjacentHTML("afterbegin", `<p class="empty">Could not load the map outline.</p>`); loadLive(); });
 loadMethods();
+loadAirlines();
 checkHealth();
 setInterval(() => {
+  loadAirlines();
   checkHealth();
   loadLive();
   loadMethods();
