@@ -8,6 +8,7 @@ Endpoints
 - GET /api/events?status=   open (default) or recent alerts
 - GET /api/events/{id}      one alert: evidence, history, airports and track
 - GET /api/flights/{id}/track   recent live positions of one flight
+- GET/POST /api/watch, DELETE /api/watch/{callsign}   single flights followed on request
 - GET /health               the app and the database answer
 """
 
@@ -17,6 +18,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
@@ -160,6 +162,7 @@ def live():
             )  # fmt: skip
             .join(FlightRow, FlightRow.id == PositionRow.flight_id)
         ).all()
+        watched = {w.callsign for w in repo.watched(s, datetime.now(UTC))}
         events = {
             fid: (eid, state)
             for fid, eid, state in s.execute(
@@ -182,6 +185,7 @@ def live():
                 "vertical_rate_fpm": p.vertical_rate_fpm, "source": p.source,
                 "airline_icao": f.airline_icao,
                 "route_source": f.route_source,
+                "watched": f.callsign in watched,
                 "route_verified": f.route_source in VERIFIED_SOURCES,
                 "origin_ap": _airport(s, f.origin_icao),
                 "destination_ap": _airport(s, f.destination_icao),
@@ -253,6 +257,38 @@ def flight_track(flight_id: int, hours: int = 3):
              "alt": p.altitude_ft, "on_ground": p.on_ground}
             for p in repo.recent_track(s, flight, since)
         ]  # fmt: skip
+
+
+class WatchIn(BaseModel):
+    callsign: str
+
+
+@app.get("/api/watch")
+def watch_list():
+    """Flights followed on request (any airline), with when they stop being followed."""
+    now = datetime.now(UTC)
+    with session_scope() as s:
+        return [{"callsign": w.callsign, "added_at": _iso(w.added_at),
+                 "expires_at": _iso(w.expires_at)} for w in repo.watched(s, now)]  # fmt: skip
+
+
+@app.post("/api/watch")
+def watch_add(body: WatchIn):
+    """Follow one flight by its ICAO callsign (as FR24 shows it, e.g. RYR4AB) for 12 h."""
+    with session_scope() as s:
+        try:
+            w = repo.watch(s, body.callsign, datetime.now(UTC))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"callsign": w.callsign, "expires_at": _iso(w.expires_at)}
+
+
+@app.delete("/api/watch/{callsign}")
+def watch_remove(callsign: str):
+    with session_scope() as s:
+        if not repo.unwatch(s, callsign):
+            raise HTTPException(404, "not watched")
+        return {"ok": True}
 
 
 @app.get("/")

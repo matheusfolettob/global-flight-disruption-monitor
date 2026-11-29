@@ -4,7 +4,7 @@
     python -m app.cycle --once     # one pass, then exit
 
 One pass:
-1. Positions of the monitored airlines (OpenSky, Wingbits if it fails).
+1. Positions of the monitored airlines and of watched flights (OpenSky, Wingbits if it fails).
 2. Routes for callsigns seen for the first time today (route book, FR24 if missing).
 3. Store flights and new positions.
 4. Detection for every flight with a route, and for open events of flights out of sight.
@@ -154,7 +154,10 @@ def run_once(settings: Settings, sources: Sources, st: CycleState, now: datetime
         _reload_reference(session, settings, st, now)
     _sync_usage(sources, st, now, errors)
 
-    collected = positions.collect(settings.airlines, positions.default_fetchers(sources, settings))
+    with session_scope() as session:  # single flights followed on request (any airline)
+        watched = [w.callsign for w in repo.watched(session, now)]
+    targets = settings.airlines + [w for w in watched if w not in settings.airlines]
+    collected = positions.collect(targets, positions.default_fetchers(sources, settings))
     errors.update(collected.errors)
     latest: dict[str, AircraftState] = collected.by_callsign
 

@@ -40,7 +40,11 @@ def clean(value, size: int | None = None) -> str | None:
 
 
 def callsign_matches(callsign: str | None, airlines: list[str]) -> bool:
-    """True when the callsign starts with one of the airline ICAO codes (VLG24CL -> VLG)."""
+    """True when the callsign starts with one of the airline ICAO codes (VLG24CL -> VLG),
+    or is one of them exactly (a single watched flight, e.g. RYR4AB)."""
     if not callsign:
         return False
-    return any(callsign.startswith(a) and callsign[len(a) : len(a) + 1].isdigit() for a in airlines)
+    return any(
+        callsign == a or (callsign.startswith(a) and callsign[len(a) : len(a) + 1].isdigit())
+        for a in airlines
+    )

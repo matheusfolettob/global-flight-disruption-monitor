@@ -59,3 +59,17 @@ volume (`..._data`) and never touches the old one. When it is no longer needed:
 ```bash
 docker volume rm global-flight-disruption-monitor_pgdata
 ```
+
+## Watch a single flight (any airline)
+
+To test the system on a diversion happening now, find the flight on Flightradar24 and type
+its **callsign** (not the flight number) in the box at the top left of the map, e.g. `RYR4AB`
+or `TAP1018`. The flight is followed for 12 hours, then dropped (× removes it earlier).
+
+- Positions come from the same OpenSky snapshot: no extra cost.
+- Its route comes from Flightradar24 (1 credit), so it is a checked route (B11).
+- If it is diverting, the normal rules apply: Possible after about 8 minutes of moving away
+  from the planned destination, then the providers confirm it.
+
+To monitor a whole airline instead, add its ICAO code to `MONITORED_AIRLINES` in `.env`
+(e.g. `VLG,IBE,TAP`) and run `scripts/start.sh` again: the routes file is reloaded for it.

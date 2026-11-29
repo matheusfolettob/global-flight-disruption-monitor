@@ -16,6 +16,7 @@ from app.storage.tables import (
     PositionRow,
     RouteRowTable,
     SourceUsageRow,
+    WatchRow,
 )
 
 
@@ -362,3 +363,41 @@ def counts(session: Session) -> dict[str, int]:
         )
         or 0,
     }
+
+
+# --- watched flights ---------------------------------------------------------------------
+
+WATCH_HOURS = 12
+CALLSIGN_RE = r"^[A-Z]{3}[A-Z0-9]{1,5}$"
+"""ICAO callsign: 3-letter airline code + 1 to 5 letters/digits (RYR4AB, VLG2001, TAP1018)."""
+
+
+def watch(session: Session, callsign: str, now: datetime) -> WatchRow:
+    """Follow one flight by callsign for WATCH_HOURS (adding it again renews the time)."""
+    import re
+
+    callsign = callsign.strip().upper().replace(" ", "")
+    if not re.match(CALLSIGN_RE, callsign):
+        raise ValueError(f"not an ICAO callsign: {callsign!r} (e.g. RYR4AB, TAP1018)")
+    row = session.get(WatchRow, callsign) or WatchRow(callsign=callsign, added_at=now)
+    row.expires_at = now + timedelta(hours=WATCH_HOURS)
+    session.add(row)
+    session.flush()
+    return row
+
+
+def unwatch(session: Session, callsign: str) -> bool:
+    row = session.get(WatchRow, callsign.strip().upper())
+    if row is None:
+        return False
+    session.delete(row)
+    session.flush()
+    return True
+
+
+def watched(session: Session, now: datetime) -> list[WatchRow]:
+    return list(
+        session.scalars(
+            select(WatchRow).where(WatchRow.expires_at > now).order_by(WatchRow.added_at)
+        )
+    )

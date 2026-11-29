@@ -143,3 +143,12 @@ class CycleRow(Base):
     errors: Mapped[dict] = mapped_column(JSON, default=dict)
     route_checks: Mapped[dict | None] = mapped_column(JSON, default=dict)
     """Suspects whose route was checked with FR24, corrected, or held (B11)."""
+
+
+class WatchRow(Base):
+    """A single flight followed on request (any airline), by callsign, until it expires."""
+
+    __tablename__ = "watched"
+    callsign: Mapped[str] = mapped_column(String(12), primary_key=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

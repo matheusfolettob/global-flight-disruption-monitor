@@ -285,9 +285,10 @@ function drawOverlay() {
   if (!S.onlyAlerts) for (const f of S.live) {
     if (f.event) continue;
     const age = ago(f.at) ?? 0;
-    const g = cs(f.lon, f.lat, "cs plane normal" + (fo && fo.flight_id === f.flight_id ? " focused" : "")).attr("tabindex", 0).attr("role", "button").attr("aria-label", f.flight_number || f.callsign);
+    const g = cs(f.lon, f.lat, "cs plane normal" + (f.watched ? " watched" : "") + (fo && fo.flight_id === f.flight_id ? " focused" : "")).attr("tabindex", 0).attr("role", "button").attr("aria-label", f.flight_number || f.callsign);
     g.append("circle").attr("class", "hit").attr("r", 10);
-    g.append("path").attr("d", PLANE).attr("transform", `rotate(${headingOf(f)}) scale(.62)`).attr("opacity", Math.max(0.35, 1 - age / 30));
+    g.append("path").attr("d", PLANE).attr("transform", `rotate(${headingOf(f)}) scale(${f.watched ? 0.9 : 0.62})`).attr("opacity", Math.max(0.35, 1 - age / 30));
+    if (f.watched) g.append("text").attr("class", "fl-label").attr("x", 13).attr("y", -7).attr("fill", "var(--accent)").text(f.callsign);
     g.append("title").text(`${f.flight_number || f.callsign} · ${f.origin || "?"} → ${f.destination || "?"}`);
     g.on("click", (e) => { e.stopPropagation(); focusFlight(f, e); });
   }
@@ -345,7 +346,7 @@ function flightFacts(f) {
   const add = (k, v) => { if (v != null && v !== "") rows.push([k, v]); };
   add("Route", `${esc(f.origin || "?")} → ${esc(f.destination || "?")}`);
   add("Route from", f.route_source ? `<span class="${f.route_verified ? "" : "unv"}">${esc(ROUTE_SOURCE[f.route_source] || f.route_source)}</span>` : null);
-  add("Callsign", esc(f.callsign));
+  add("Callsign", esc(f.callsign) + (f.watched ? ' <span class="vr">· watched</span>' : ""));
   if (f.on_ground) add("Status", "on the ground");
   const vr = f.vertical_rate_fpm;
   const trend = vr == null || Math.abs(vr) < 300 ? "" : vr > 0 ? ` <span class="vr">▲ ${nf.format(Math.round(vr))} fpm</span>` : ` <span class="vr">▼ ${nf.format(Math.round(-vr))} fpm</span>`;
@@ -397,6 +398,37 @@ for (const [id, only] of [["c-all", false], ["c-alert", true]]) $(id).onclick = 
   hidePopup();
   drawOverlay();
 };
+
+// ---------------------------------------------------------------- watched flights
+async function loadWatch() {
+  const list = await api("/api/watch");
+  $("wlist").innerHTML = list.map((w) => {
+    const seen = S.live.some((f) => f.callsign === w.callsign);
+    return `<span class="wchip" title="Followed until ${hm(w.expires_at)}">${esc(w.callsign)} <span>${seen ? "on the map" : "waiting for position"}</span><button type="button" data-cs="${esc(w.callsign)}" aria-label="Stop watching ${esc(w.callsign)}">×</button></span>`;
+  }).join("");
+}
+$("watch").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const cs = $("wcs").value.trim().toUpperCase().replace(/\s+/g, "");
+  const err = $("werr");
+  if (!/^[A-Z]{3}[A-Z0-9]{1,5}$/.test(cs)) {
+    err.textContent = "Use the ICAO callsign as FR24 shows it (3 letters + up to 5 letters/digits), e.g. RYR4AB or TAP1018.";
+    err.hidden = false;
+    return;
+  }
+  const r = await fetch("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ callsign: cs }) });
+  if (!r.ok) { err.textContent = (await r.json().catch(() => ({}))).detail || "Could not add it."; err.hidden = false; return; }
+  err.hidden = true;
+  $("wcs").value = "";
+  loadWatch().catch(() => {});
+});
+$("wcs").addEventListener("input", () => { $("werr").hidden = true; });
+$("wlist").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-cs]");
+  if (!b) return;
+  await fetch(`/api/watch/${encodeURIComponent(b.dataset.cs)}`, { method: "DELETE" });
+  loadWatch().catch(() => {});
+});
 
 // ---------------------------------------------------------------- history tab
 async function loadHistory() {
@@ -461,6 +493,7 @@ async function refresh() {
   drawOverlay();
   if (!S.fitted && S.live.length) { fit(false); S.fitted = true; }
   if (S.tab === "hist") loadHistory().catch(() => {});
+  loadWatch().catch(() => {});
 }
 
 (async function start() {

@@ -40,6 +40,12 @@
         <button class="chip" id="c-all" aria-pressed="true">All airborne <b id="n-all">0</b></button>
         <button class="chip" id="c-alert" aria-pressed="false">With alert only <b id="n-alert">0</b></button>
       </div>
+      <form class="watch" id="watch" autocomplete="off">
+        <input id="wcs" placeholder="Watch a flight: callsign, e.g. RYR4AB" aria-label="Callsign to watch" maxlength="8">
+        <button type="submit">Watch</button>
+        <span class="werr" id="werr" hidden></span>
+        <div class="wlist" id="wlist"></div>
+      </form>
       <div class="maptools"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit to view" title="Fit to view">⤢</button></div>
       <div class="legend">
         <span><i class="sw" style="--c:var(--plane)"></i>Airborne, normal</span>
