@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 
 from app.domain.models import ExternalFlightRef, FlightKey, FlightPosition, FlightSnapshot
 from app.providers.base import FlightDataProvider, ProviderError
-from app.providers.fr24.client import MAX_IDS_PER_CALL, FR24Client
+from app.providers.fr24.client import FR24Client
 
 logger = logging.getLogger(__name__)
 
@@ -196,10 +196,10 @@ class Flightradar24Provider(FlightDataProvider):
         start = self._last_window_end or now - FIRST_DISCOVERY_WINDOW
         start = min(start, now - self.interval) - timedelta(minutes=5)
         found = []
-        for i in range(0, len(self.airlines), MAX_IDS_PER_CALL):
+        for airline in self.airlines:  # one call per airline, as for live positions
             found += self.client.summary_light(
                 {
-                    "operating_as": ",".join(self.airlines[i : i + MAX_IDS_PER_CALL]),
+                    "operating_as": airline,
                     "flight_datetime_from": start.astimezone(UTC).strftime(TIME_FORMAT),
                     "flight_datetime_to": now.astimezone(UTC).strftime(TIME_FORMAT),
                 }

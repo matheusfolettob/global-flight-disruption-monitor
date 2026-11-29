@@ -10,6 +10,7 @@ o que muda é só o token. Validado no Mac do Matheus em 28/11/2026.
 """
 
 import logging
+import time
 from collections import deque
 from datetime import UTC, datetime, timedelta
 
@@ -26,6 +27,9 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://fr24api.flightradar24.com"
 MAX_IDS_PER_CALL = 15  # limite do SDK para listas em query string
+# FR24 allows 10 requests per minute (Explorer): the client waits rather than get a 429.
+MAX_CALLS_PER_MINUTE = 10
+MAX_POSITIONS_LIMIT = 30000  # FR24 docs: "limit: Limit of results. Max 30000."
 
 # Credits per returned flight (FR24 credit table, Explorer plan). An empty answer costs 1.
 CREDITS_PER_ROW = {
@@ -50,7 +54,10 @@ class FR24Client:
         base_url: str = BASE_URL,
         timeout: float = 30,
         http: httpx.Client | None = None,
+        positions_limit: int = MAX_POSITIONS_LIMIT,
     ):
+        # FR24 returns only 20 flights when no limit is sent.
+        self.positions_limit = max(1, min(positions_limit, MAX_POSITIONS_LIMIT))
         self.prefix = "/api"
         self._http = http or httpx.Client(base_url=base_url, timeout=timeout)
         self._headers = {
@@ -59,6 +66,9 @@ class FR24Client:
             "Authorization": f"Bearer {token}",
         }
         self.calls = 0
+        self._call_times: deque[float] = deque()
+        self.sleep = time.sleep  # replaced in tests
+        self.clock = time.monotonic
         """Chamadas feitas desde o início do processo (para acompanhar o gasto de créditos)."""
         self._spent: deque[tuple[datetime, int]] = deque()
         self.last_cost = 0
@@ -103,6 +113,7 @@ class FR24Client:
 
     def _get(self, path: str, params: dict) -> list[dict]:
         url = f"{self.prefix}{path}"
+        self._throttle()
         self.calls += 1
         try:
             response = self._http.get(url, params=params, headers=self._headers)
@@ -129,9 +140,27 @@ class FR24Client:
         self._charge(path, rows)
         return rows
 
+    def _throttle(self) -> None:
+        """Keep under FR24's per-minute request limit: wait when the last minute is full."""
+        now = self.clock()
+        while self._call_times and now - self._call_times[0] >= 60:
+            self._call_times.popleft()
+        if len(self._call_times) >= MAX_CALLS_PER_MINUTE:
+            self.sleep(60 - (now - self._call_times[0]) + 0.5)
+            now = self.clock()
+            self._call_times.popleft()
+        self._call_times.append(now)
+
     def live_positions(self, operating_as: list[str]) -> list[dict]:
-        """In batches of MAX_IDS_PER_CALL airlines: a longer list is refused by FR24."""
-        return self._batched("/live/flight-positions/full", "operating_as", operating_as)
+        """One call per airline: with several airlines in one call, FR24 returned only part
+        of the flights. Same credits: FR24 charges per flight.
+
+        ``limit`` is always sent: without it FR24 returns 20 flights at most."""
+        rows: list[dict] = []
+        for airline in operating_as:
+            params = {"operating_as": airline, "limit": self.positions_limit}
+            rows.extend(self._get("/live/flight-positions/full", params))
+        return rows
 
     def _batched(self, path: str, name: str, values: list[str]) -> list[dict]:
         rows: list[dict] = []
