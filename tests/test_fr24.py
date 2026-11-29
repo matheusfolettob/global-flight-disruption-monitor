@@ -338,3 +338,12 @@ def test_extra_search_of_one_airline_does_not_treat_other_flights_as_landed():
     assert paths == ["/api/live/flight-positions/full"]
     assert calls[-1].url.params["operating_as"] == "IBE"
     assert provider.last_counts == {"VLG": 1, "IBE": 0}
+
+
+def test_cycle_credits_are_the_sum_of_all_calls():
+    provider = Flightradar24Provider(make_client(recorded([])), ["VLG"], collection="positions")
+    before = provider.credits_spent_total
+    provider.fetch_snapshots(NOW)
+    # Positions full 8 (1 flight) + summary light 1 (live): 9, not just the last call's 1.
+    assert provider.credits_spent_total - before == 9
+    assert provider.client.last_cost == 1

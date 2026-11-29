@@ -45,6 +45,10 @@ class Summary(BaseModel):
     """Why the FR24 meter has no number (no token, usage call failed); None when it has one."""
     collection_method: str | None = None
     """Collection method the next cycle uses: fr24, hybrid or simulator."""
+    last_cycle_credits: int | None = None
+    """Estimated FR24 credits of the last full cycle: the sum of all its calls."""
+    credits_last_hour: int | None = None
+    """Estimated FR24 credits of every cycle in the last hour, 1-minute follow-ups included."""
     opensky_credits_remaining: int | None = None
     """OpenSky credits left today (X-Rate-Limit-Remaining of the last call); None if unknown."""
     opensky_daily_credits: int | None = None

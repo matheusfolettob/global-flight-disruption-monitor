@@ -168,6 +168,8 @@ class IngestionRun(Base):
     error_summary: Mapped[str | None] = mapped_column(Text)
     # Collection method active in this cycle ("fr24", "hybrid", "simulator"): comparison base.
     collection_method: Mapped[str | None] = mapped_column(String(20))
+    # Estimated provider credits of this cycle: the sum of every call it made (FR24 table).
+    credits_estimated: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (Index("ix_ingestion_runs_started_at", "started_at"),)
 

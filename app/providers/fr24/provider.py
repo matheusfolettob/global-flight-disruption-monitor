@@ -120,13 +120,12 @@ class Flightradar24Provider(FlightDataProvider):
         self._summaries: dict[str, dict] = {}
         self._estimate_at_report = 0
         self.fast_ids: set[str] = set()
+        """Set by the worker for a 1-minute follow-up cycle of only these flights."""
         self.extra_airlines: list[str] = []
         """Set by the worker for an extra search of airlines just turned on."""
         self.last_counts: dict[str, int] = {}
         """Flights in the air per airline in the last positions search."""
         self._airline_of: dict[str, str] = {}
-        """Set by the worker for a 1-minute follow-up cycle of only these flights."""
-        """fr24_id -> última vez que o voo apareceu na lista ao vivo."""
         self._last_window_end: datetime | None = None
         self._resume_ids: set[str] = set()
 
@@ -171,6 +170,11 @@ class Flightradar24Provider(FlightDataProvider):
                 f"FR24 daily credit cap reached ({self.credits_24h}/{self.daily_credit_cap}); "
                 "collection paused until the 24 h total drops"
             )
+
+    @property
+    def credits_spent_total(self) -> int:
+        """Estimated FR24 credits spent by this process; a cycle stores the difference."""
+        return self.client.total_spent
 
     def resume(self, window_end: datetime, flying_ids: set[str]) -> None:
         """Pick up after a restart without the 4-hour first look-back.

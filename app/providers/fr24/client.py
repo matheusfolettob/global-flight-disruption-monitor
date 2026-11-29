@@ -62,6 +62,8 @@ class FR24Client:
         """Chamadas feitas desde o início do processo (para acompanhar o gasto de créditos)."""
         self._spent: deque[tuple[datetime, int]] = deque()
         self.last_cost = 0
+        self.total_spent = 0
+        """Estimated credits since the process started (the cycle stores its share)."""
         """Estimated credits per call, to enforce the daily cap even if /usage lags."""
 
     def _charge(self, path: str, rows: list[dict]) -> None:
@@ -82,6 +84,7 @@ class FR24Client:
             cost = per_row * len(rows)
         self._spent.append((datetime.now(UTC), cost))
         self.last_cost = cost
+        self.total_spent += cost
 
     def estimated_credits_24h(self) -> int:
         """Credits this process estimates it spent in the last 24 h."""
@@ -160,6 +163,7 @@ class FR24Client:
         self.calls += 1
         response = self._http.get(url, params=params, headers=self._headers)
         self._spent.append((datetime.now(UTC), 1))
+        self.total_spent += 1
         if response.status_code >= 400:
             raise ProviderError(f"FR24 {url}: erro {response.status_code}: {response.text[:300]}")
         return int(response.json().get("record_count", 0))

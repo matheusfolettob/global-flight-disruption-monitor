@@ -70,6 +70,12 @@ def summary(
         active_alerts=active or 0,
         last_cycle_at=last_run.finished_at if last_run else None,
         last_cycle_status=last_run.status.value if last_run else None,
+        last_cycle_credits=last_run.credits_estimated if last_run else None,
+        credits_last_hour=session.scalar(
+            select(func.sum(m.IngestionRun.credits_estimated)).where(
+                m.IngestionRun.started_at >= datetime.now(UTC) - timedelta(hours=1)
+            )
+        ),
     )
 
 
