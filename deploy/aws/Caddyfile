@@ -1,0 +1,8 @@
+# The dashboard on the internet: HTTPS certificate from Let's Encrypt (renewed by Caddy) and
+# one user/password. The values come from environment variables set by scripts/cloud-start.sh.
+{$GFDM_DOMAIN} {
+	basic_auth {
+		{$DASHBOARD_USER} {$DASHBOARD_HASH}
+	}
+	reverse_proxy web:8000
+}

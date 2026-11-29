@@ -201,9 +201,10 @@ def _fr24_used(sources) -> int | None:
         return None
 
 
-def due_day(now: datetime, hour: int) -> date | None:
-    """Yesterday (UTC), once the configured hour has passed."""
-    return (now - timedelta(days=1)).date() if now.hour >= hour else None
+def due_day(now: datetime, hour: int, first: date | None = None) -> date | None:
+    """Yesterday (UTC), once the configured hour has passed, and not before `first`."""
+    day = (now - timedelta(days=1)).date() if now.hour >= hour else None
+    return None if day is None or (first is not None and day < first) else day
 
 
 def main(argv=None) -> int:
@@ -238,7 +239,7 @@ def main(argv=None) -> int:
                 settings.crosscheck_hour_utc)  # fmt: skip
     while True:
         now = datetime.now(UTC)
-        day = due_day(now, settings.crosscheck_hour_utc)
+        day = due_day(now, settings.crosscheck_hour_utc, settings.crosscheck_first_day)
         if day is not None:
             for airline in settings.airlines:
                 with session_scope() as session:

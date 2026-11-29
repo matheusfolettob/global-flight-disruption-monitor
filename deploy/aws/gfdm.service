@@ -1,0 +1,18 @@
+# systemd unit (B18): starts the monitor at every boot of the EC2 machine.
+#   sudo systemctl restart gfdm     pull main, rebuild, restart
+#   journalctl -u gfdm              what the last start said
+[Unit]
+Description=Global Flight Disruption Monitor
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/gfdm
+ExecStart=/opt/gfdm/scripts/cloud-start.sh
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

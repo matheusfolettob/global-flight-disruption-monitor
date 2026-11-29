@@ -4,6 +4,7 @@ Nothing else is read from disk, so the same image runs locally and in the cloud:
 the variables come from the platform's secret store instead of a .env file.
 """
 
+from datetime import date
 from functools import lru_cache
 from typing import Literal
 
@@ -67,6 +68,9 @@ class Settings(BaseSettings):
     """The previous UTC day is checked once a day after this hour (its flights have landed)."""
     crosscheck_max_credits: int = 1500
     """FR24 credits one crosscheck run may spend; it stops and reports when it reaches it."""
+    crosscheck_first_day: date | None = None
+    """Days before this one (YYYY-MM-DD) are never checked automatically: a machine that started
+    mid-day would spend FR24 credits on a day it only partly watched (B18)."""
 
     # AeroAPI
     aeroapi_key: SecretStr | None = None
