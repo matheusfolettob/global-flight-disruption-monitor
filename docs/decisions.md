@@ -13,6 +13,7 @@ design (D1 to D25, 2026-11-28) are in the `main` branch history.
 | B4 | Paid sources | FR24 and AeroAPI only for suspected flights, with daily/monthly caps |
 | B5 | Budget | Up to US$ 20/month (unchanged) |
 | B6 | Language | Repository, docs and interface in English; codes on screen in IATA (unchanged) |
+| B7 | Automated checks | `scripts/check.sh` runs on GitHub Actions on every PR and push to `main` (free since the repository is public) |
 
 ## Kept from the previous design
 
