@@ -25,7 +25,7 @@ def fr24_credits_month(settings: Settings) -> int | None:
 
 
 def _credits(settings: Settings, period: str) -> int | None:
-    if settings.provider != "flightradar24" or not settings.fr24_api_token:
+    if not settings.fr24_api_token:
         return None
     cached = _cache.get(period)
     if cached and time.monotonic() - cached[0] < CACHE_SECONDS:

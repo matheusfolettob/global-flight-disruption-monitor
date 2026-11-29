@@ -49,7 +49,7 @@ def summary(session: SessionDep) -> Summary:
     """Header counters: tracked flights, active alerts, last cycle and FR24 credits."""
     settings = get_settings()
     result = queries.summary(session)
-    if settings.provider == "flightradar24":
+    if runtime.fr24_configured(settings):
         result.fr24_credits_24h = fr24_credits_24h(settings)
         result.fr24_credit_cap = settings.fr24_daily_credit_cap or None
         result.fr24_credits_month = fr24_credits_month(settings)
@@ -64,37 +64,51 @@ def summary(session: SessionDep) -> Summary:
     return result
 
 
-def _method_options(settings) -> list[CollectionMethodOption]:
-    every = settings.polling_interval_minutes
+def _method_options(session, settings) -> list[CollectionMethodOption]:
+    fr24_every = runtime.interval_minutes(session, settings, runtime.FR24)
+    sim_every = runtime.interval_minutes(session, settings, runtime.SIMULATOR)
+    fr24_day = runtime.fr24_credits_per_day(fr24_every)
+    cap = settings.fr24_daily_credit_cap or None
+    cap_text = (
+        f" Collection pauses at the daily cap of {cap:,}"
+        + (", before the day ends." if cap and fr24_day > cap else ".")
+        if cap
+        else ""
+    )
+    hybrid_day = 1000  # new flights once (~700 a day) plus suspects; barely depends on interval
     options = [
         (
             runtime.FR24,
             "Flightradar24 only",
-            f"Every {every} min, Flightradar24 flight summary for every Vueling flight in the air. "
-            "Positions only at each cycle, so the map moves every few minutes.",
-            f"About 2 FR24 credits per flight in the air every {every} min "
-            f"(about 10,000/day with all Vueling); daily cap {settings.fr24_daily_credit_cap}.",
+            f"Every {fr24_every} min, Flightradar24 flight summary for every Vueling flight in "
+            f"the air. Planes move on the map every {fr24_every} min.",
+            f"About 1 FR24 credit per flight in the air per cycle: about {fr24_day:,} a day "
+            f"with {runtime.TYPICAL_FLIGHTS_IN_AIR} Vueling flights in the air.{cap_text}",
+            fr24_every,
+            fr24_day,
         ),
         (
             runtime.HYBRID,
             "Flightradar24 + OpenSky",
             f"OpenSky positions every {settings.opensky_interval_minutes} min for the map and "
-            "trajectory detection; Flightradar24 finds each flight once and then reads only "
-            "suspicious flights.",
-            "About 1,000 FR24 credits/day plus about 2,900 of the 4,000 free OpenSky credits/day.",
+            f"trajectory detection. Every {fr24_every} min, Flightradar24 finds new flights "
+            "once and then reads only suspicious flights.",
+            f"About {hybrid_day:,} FR24 credits a day plus about 2,900 of the 4,000 free "
+            "OpenSky credits a day.",
+            fr24_every,
+            hybrid_day,
+        ),
+        (
+            runtime.SIMULATOR,
+            "Simulator",
+            f"Simulated flights and diversions every {sim_every} min, no real data.",
+            "No credits.",
+            sim_every,
+            None,
         ),
     ]
-    if settings.provider == "simulator":
-        options.append(
-            (
-                runtime.SIMULATOR,
-                "Simulator",
-                "Simulated flights and diversions, no real data.",
-                "No credits.",
-            )
-        )
     out = []
-    for method_id, label, description, note in options:
+    for method_id, label, description, note, every, per_day in options:
         reason = runtime.unavailable_reason(settings, method_id)
         out.append(
             CollectionMethodOption(
@@ -104,6 +118,11 @@ def _method_options(settings) -> list[CollectionMethodOption]:
                 credits_note=note,
                 available=reason is None,
                 unavailable_reason=reason,
+                interval_minutes=every,
+                min_interval_minutes=runtime.MIN_INTERVAL,
+                max_interval_minutes=runtime.MAX_INTERVAL,
+                fr24_credits_per_day=per_day,
+                fr24_daily_credit_cap=cap if per_day is not None else None,
             )
         )
     return out
@@ -114,7 +133,8 @@ def get_collection_method(session: SessionDep) -> CollectionMethodState:
     """Active collection method and the ones that can be picked (dashboard selector)."""
     settings = get_settings()
     return CollectionMethodState(
-        active=runtime.active_method(session, settings), options=_method_options(settings)
+        active=runtime.active_method(session, settings),
+        options=_method_options(session, settings),
     )
 
 
@@ -122,16 +142,22 @@ def get_collection_method(session: SessionDep) -> CollectionMethodState:
 def set_collection_method(
     change: CollectionMethodChange, session: SessionDep
 ) -> CollectionMethodState:
-    """Pick the collection method; the worker uses it from its next cycle."""
+    """Pick the collection method (and optionally its interval); used from the next cycle."""
     settings = get_settings()
-    options = {o.id: o for o in _method_options(settings)}
+    options = {o.id: o for o in _method_options(session, settings)}
     if change.method not in options:
         raise HTTPException(status_code=400, detail=f"unknown method '{change.method}'")
     if not options[change.method].available:
         raise HTTPException(status_code=409, detail=options[change.method].unavailable_reason)
-    if change.method != runtime.SIMULATOR:
-        runtime.set_value(session, runtime.COLLECTION_METHOD, change.method)
-        session.commit()
+    if change.interval_minutes is not None:
+        if not runtime.MIN_INTERVAL <= change.interval_minutes <= runtime.MAX_INTERVAL:
+            raise HTTPException(
+                status_code=400,
+                detail=f"interval must be {runtime.MIN_INTERVAL} to {runtime.MAX_INTERVAL} min",
+            )
+        runtime.set_interval(session, change.method, change.interval_minutes)
+    runtime.set_value(session, runtime.COLLECTION_METHOD, change.method)
+    session.commit()
     return get_collection_method(session)
 
 

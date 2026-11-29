@@ -7,12 +7,16 @@ from app.providers.base import FlightDataProvider
 from app.providers.simulator.provider import SimulatorProvider
 
 
-def build_provider(settings: Settings, now: datetime | None = None) -> FlightDataProvider:
-    if settings.provider == "simulator":
+def build_provider(
+    settings: Settings, now: datetime | None = None, kind: str | None = None
+) -> FlightDataProvider:
+    """``kind`` ("simulator" or "flightradar24") overrides PROVIDER: the dashboard picks it."""
+    kind = kind or settings.provider
+    if kind == "simulator":
         anchor = settings.simulator_anchor or (now or datetime.now(UTC))
         anchor -= timedelta(minutes=settings.simulator_head_start_minutes)
         return SimulatorProvider(anchor=anchor)
-    if settings.provider == "flightradar24":
+    if kind == "flightradar24":
         from app.providers.fr24.client import FR24Client
         from app.providers.fr24.provider import Flightradar24Provider
 
@@ -25,7 +29,7 @@ def build_provider(settings: Settings, now: datetime | None = None) -> FlightDat
             settings.monitored_airlines.split(","),
             collection=settings.fr24_collection,
             daily_credit_cap=settings.fr24_daily_credit_cap,
-            interval_minutes=settings.polling_interval_minutes,
+            interval_minutes=settings.fr24_interval_minutes,
         )
     raise ValueError(
         f"Provedor '{settings.provider}' não implementado. Use simulator ou flightradar24."
