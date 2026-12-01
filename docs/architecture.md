@@ -77,7 +77,9 @@ keeps its window until it succeeds).
 ## Known limits
 
 - A flight is listed 10 to 40 minutes after FR24 first sees it; the snapshot meanwhile counts
-  it as `unlisted`.
+  it as `unlisted`. One still unlisted after a listing covered it is a real miss of the
+  operator search: the snapshot looks it up by callsign and adds it (B25). The counts are in
+  each snapshot's stats (`unlisted_count`, `unlisted_looked_up`, `unlisted_added`).
 - A diversion decided on the approach can show up only at the next snapshot (up to 15 min
   late). The closure measures this ("late"); METAR (phase 2) is the planned answer.
 - The airborne window is estimated from FR24's times and the route length; it decides which

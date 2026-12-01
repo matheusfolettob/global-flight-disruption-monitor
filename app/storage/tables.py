@@ -73,6 +73,8 @@ class FlightRow(Base):
     landed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ended: Mapped[bool] = mapped_column(Boolean, default=False)
     listed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """First time Wingbits saw it airborne: the takeoff, when FR24 did not give one."""
     arrived_icao: Mapped[str | None] = mapped_column(String(4))
     arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """Seen by Wingbits on the ground at an airport after flying (our own observation)."""

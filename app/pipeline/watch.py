@@ -22,7 +22,7 @@ from app.detection.geo import destination as move
 from app.detection.models import State
 from app.pipeline.assess import assess
 from app.pipeline.context import Context
-from app.pipeline.snapshot import arrival
+from app.pipeline.snapshot import observe, same_flight
 from app.sources.http import SourceError
 from app.sources.models import AircraftState
 from app.sources.wingbits import AREAS_PER_BATCH
@@ -48,9 +48,11 @@ def box(alias: str, last: AircraftState, now: datetime) -> dict:
             "w": BOX_NM, "h": BOX_NM, "unit": "nm"}  # fmt: skip
 
 
-def pick(states: list[AircraftState], f: FlightRow) -> AircraftState | None:
-    mine = [s for s in states if (f.icao24 and s.icao24 == f.icao24) or
-            (not f.icao24 and f.callsign and s.callsign == f.callsign)]  # fmt: skip
+def pick(states: list[AircraftState], f: FlightRow, airports) -> AircraftState | None:
+    """This flight's aircraft in the box, if it is still flying this flight (same callsign)."""
+    mine = [s for s in states
+            if ((f.icao24 and s.icao24 == f.icao24) or (f.callsign and s.callsign == f.callsign))
+            and same_flight(f, s, airports)]  # fmt: skip
     return max(mine, key=lambda s: s.observed_at, default=None)
 
 
@@ -88,13 +90,12 @@ def run(ctx: Context, session: Session, run: RunRow, now: datetime, errors: dict
         if f is None:
             repo.end_watch(watch, "flight_gone", now)
             continue
-        state = pick(batch.get(f"f{fid}", []), f)
+        state = pick(batch.get(f"f{fid}", []), f, ctx.airports)
         if state is not None:
             previous = lasts.get(fid)
             if repo.add_positions(session, fid, [state], "watch", run.id):
                 stats["seen"] += 1
-                if f.arrived_at is None and (icao := arrival(f, previous, state, ctx)):
-                    f.arrived_icao, f.arrived_at = icao, state.observed_at
+                observe(f, previous, state, ctx)
         result = assess(ctx, session, f, now, run.id, errors)
         stats["confirmations"] += result.confirmed
         stats["events_changed"] += result.changed

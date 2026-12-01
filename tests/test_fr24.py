@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -85,3 +85,15 @@ def test_usage_syncs(api, budget, now):
                                             "request_count": 40, "credits": 300}]})  # fmt: skip
     u = client(api, budget, now).usage()
     assert u.used == 300 and budget.buckets["fr24"].used == 300
+
+
+def test_windows_are_whole_seconds_and_never_shorter_than_a_minute():
+    from app.sources.fr24 import windows
+
+    t = datetime(2026, 12, 1, 22, 17, 36, 12000, tzinfo=UTC)
+    out = windows(t, t + timedelta(minutes=30, microseconds=500000), timedelta(minutes=15))
+    assert [(a.strftime("%H:%M:%S"), b.strftime("%H:%M:%S")) for a, b in out] == [
+        ("22:17:36", "22:32:36"), ("22:32:36", "22:47:36")]  # fmt: skip
+    out = windows(t, t + timedelta(minutes=30, seconds=40), timedelta(minutes=15))
+    assert out[-1][1].strftime("%H:%M:%S") == "22:48:16"  # 40 s leftover joins the last one
+    assert len(out) == 2

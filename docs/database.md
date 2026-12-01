@@ -1,6 +1,7 @@
 # Database
 
-Postgres 16 in Docker (SQLite in the tests). One migration, `0001` (2026-12-01, B23). All
+Postgres 16 in Docker (SQLite in the tests). Migrations: `0001` (2026-12-01, B23), `0002`
+(`flights.departed_at`, B25). All
 times in UTC. Code: `app/storage/tables.py` (tables), `app/storage/repo.py` (every query).
 
 ```mermaid
@@ -23,6 +24,7 @@ erDiagram
         datetime first_seen
         datetime takeoff_at
         datetime landed_at
+        datetime departed_at "first seen airborne by Wingbits"
         string arrived_icao "seen on the ground by Wingbits"
     }
     positions {

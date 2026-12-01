@@ -18,5 +18,9 @@ class Context:
     with_path: set[int] = field(default_factory=set)
     """Flights whose Wingbits path was already fetched (once per alert)."""
     last_watch_at: datetime | None = None
+    unlisted: dict[str, datetime] = field(default_factory=dict)
+    """Callsign of an airline aircraft not in the list -> when the snapshot first saw it."""
+    looked_up: set[str] = field(default_factory=set)
+    """Unlisted callsigns already asked to FR24 (once each)."""
     route_cells: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
     """Cache: grid cells crossed by an origin-destination pair."""
