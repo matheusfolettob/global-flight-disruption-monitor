@@ -3,7 +3,7 @@
 ``evaluate`` looks at one flight and answers three questions, in this order:
 
 1. Is it heading somewhere other than its planned destination?
-   - a provider said so (FR24 actual destination, AeroAPI ``diverted`` or a new destination)
+   - a provider said so (FR24 actual destination differs from the planned one)
      -> **confirmed**, airport from the provider;
    - the aircraft is on the ground at another airport -> **confirmed**, airport observed;
    - the trajectory moves away from the planned destination and lines up with another
@@ -59,16 +59,11 @@ class ProviderNews:
 
     @classmethod
     def from_confirmation(cls, result) -> "ProviderNews":
-        """Accepts ``app.flows.confirmation.ConfirmationResult`` (or None)."""
+        """Accepts ``app.pipeline.confirm.ConfirmationResult`` (or None)."""
         if result is None:
             return cls()
         diverted = next(
-            (
-                s
-                for s in result.signals
-                if s.kind in {"diverted_to", "diverted_flag", "destination_changed"}
-                and s.airport_icao
-            ),
+            (s for s in result.signals if s.kind == "diverted_to" and s.airport_icao),
             None,
         )
         landed = next((s for s in result.signals if s.kind == "landed" and s.airport_icao), None)

@@ -1,139 +1,85 @@
-# Architecture: the lean baseline
+# Architecture: FR24 list + Wingbits positions
 
-Decided on 2026-11-29. Replaces the previous collection design (Flightradar24 full search,
-1-minute follow-ups, collection methods switched in the dashboard), which cost far more than
-the plan allows and produced too many errors. That code stays in the `main` branch history.
+Decided on 2026-12-01 (B19–B24). Replaces the OpenSky baseline of 2026-11-29, kept in the
+branch `archive/v1-opensky-2026-11-29`.
 
 ## Principle
 
-Each step uses the cheapest source that answers it. Paid sources are only called for flights
-that are already suspected of a diversion.
+FR24 says **which flights exist and where they go**; Wingbits says **where they are**. Both are
+asked as little as possible: every flight is listed once, the whole network is looked at every
+15 minutes, and only flights with a clue are followed closely.
 
 ## Flow
 
 ```mermaid
 flowchart TD
-    subgraph S[External sources]
-        OS[OpenSky + Wingbits<br/>positions, free]
-        RT[Routes file VRS<br/>community data, a hint only]
-        CF[FR24 + AeroAPI + Wingbits path<br/>suspects only]
-    end
+    L[Listing · every 30 min<br/>FR24 summary light, operating_as=VLG<br/>1 credit per flight, once]
+    F[(flights<br/>route, registration, hex, takeoff)]
+    S[Snapshot · every 15 min<br/>Wingbits, route cells of flights in the air<br/>1-3 requests]
+    C{Clue?<br/>emergency · low · receding<br/>off track · holding}
+    W[Watch · every 2 min<br/>Wingbits, one box per watched flight<br/>1 request for all]
+    E[Detection engine<br/>trajectory, on the ground elsewhere]
+    K[Confirmation<br/>FR24 by id + Wingbits autopilot<br/>at most every 10 min]
+    A[Alert<br/>Possible → Confirmed → Landed → Closed]
+    D[Closure · next day 10:00 UTC<br/>chain each aircraft's flights<br/>FR24 only where the chain breaks]
+    X[Nothing more]
 
-    A[Collect positions<br/>every 2 min, filter monitored callsigns]
-    B[Identify the flight<br/>once per flight: origin and planned destination]
-    C[Detect<br/>trajectory, squawk, landing elsewhere]
-    D{Suspect?}
-    G{Route checked<br/>with FR24?}
-    H[Check the route with FR24<br/>1 credit per suspect]
-    K[Route corrected<br/>no alert]
-    L[Held<br/>no alert, retry in 10 min]
-    E[Confirm<br/>actual destination, diverted flag, track]
-    F[Alert and dashboard<br/>Possible, Confirmed, Landed, Closed]
-    X[Nothing to store]
-
-    OS --> A
-    A --> B
-    RT --> B
-    B --> C
-    C --> D
-    D -- no --> X
-    D -- yes --> G
-    G -- yes --> E
-    G -- no --> H
-    H -- same route --> E
-    H -- other route --> K
-    H -- no answer --> L
-    CF --> E
-    E --> F
+    L --> F --> S --> C
+    C -- no --> X
+    C -- yes --> W --> E
+    S --> E
+    E -- possible --> K --> A
+    E -- on the ground elsewhere --> A
+    F --> D
+    A --> D
 ```
 
 ## Where each piece of information comes from
 
-The rule (B11): **no alert is opened on information from a weak source alone.**
-
-| Information | Source | Strength | Checked by |
-| --- | --- | --- | --- |
-| Position, altitude, speed, heading, squawk | OpenSky (world) and Wingbits (Brazil, by region), the newest of the two per aircraft | strong where received; coverage differs by region (Coverage tab) | the two compared every cycle (B12) |
-| Origin and planned destination, normal flights | routes file (VRS standing data, matched on callsign) | **weak**: Vueling reuses callsigns; 3 of 3 wrong on 2026-11-29 | shown as "unverified" on the map |
-| Origin and planned destination, suspects | Flightradar24 flight summary (the airline's flight data) | strong | route check before any alert |
-| Estimated alternate | our trajectory rule | medium: only as good as the planned destination | needs a checked route |
-| Diversion confirmed | FR24 `dest_icao_actual`, AeroAPI `diverted` flag, aircraft on the ground at another airport | strong | — |
-| AeroAPI destination differs, no flag | AeroAPI | counts only on a checked route with the same origin | otherwise `route_mismatch`, ignored |
-| Landing | FR24 landing time, aircraft on the ground | strong | — |
-
-Every cycle stores its route checks (`cycles.route_checks`: checked, corrected, held), and the
-dashboard footer shows the last 24 hours.
-
-## Daily crosscheck (B15)
-
-```mermaid
-flowchart LR
-    A[03:00 UTC] --> B[FR24 summary of every Vueling flight of yesterday<br/>15-min windows, ~2 credits per flight]
-    B --> C{FR24 verdict}
-    C --> D[diverted / returned / normal]
-    D --> E[Next to our alert and positions]
-    E --> F[detected + minutes before landing<br/>late / missed / false alarm / ok<br/>% of the flight seen]
-    F --> G[Crosscheck tab]
-```
-
-## Coverage scope (B13)
-
-```mermaid
-flowchart LR
-    R[Routes of the monitored airlines] --> P[Planned cells]
-    O[Monitored flights seen, 7 days] --> Q[Observed cells]
-    P --> S{At least 10 routes<br/>or 3 flights a day?}
-    Q --> S
-    S -- yes --> C[Cell in scope]
-    S -- no --> N[Ignored: nobody we monitor flies there]
-    C --> K[Every cycle, free: OpenSky aircraft high/low,<br/>monitored lost and found]
-    K --> T[Test cells with Wingbits, 80 per request]
-    T --> V{3 agreeing tests}
-    V --> V1[OpenSky covers: no Wingbits]
-    V --> V2[Wingbits adds: collected every 2 min]
-    V --> V3[Nobody sees: suspects go to FR24]
-```
-
-Tables: `cells` (scope, rebuilt hourly), `cell_flights` (monitored flight per cell, day and
-source), `cell_hours` (OpenSky counts and lost/found per cell and hour; kept 14 days).
-`cell_status` holds each cell's validated status, last test and next test (B14).
-`GET /api/scope?hours=24` returns it; the Coverage tab draws it on a world map.
-
-## Steps
-
-| Step | Runs | Source | Produces |
-| --- | --- | --- | --- |
-| Collect positions | every 2 min | OpenSky (whole world, 4 credits) and Wingbits in the cells where tests show it adds (B14) | position, altitude, speed, heading, squawk, on-ground, per monitored flight |
-| Identify the flight | once per flight | daily routes file, looked up locally (free); FR24 flight summary light (1 credit) when missing or implausible | flight record: callsign, airline, flight number, origin, planned destination, route source |
-| Detect | every new position | internal rules | nothing, or a suspect with estimated airport, confidence and evidence |
-| Check the route | suspects whose route came from the routes file | FR24 flight summary light (1 credit) | route verified, corrected (no alert) or held (no alert) |
-| Confirm | Possible events only | FR24 `dest_icao_actual`, AeroAPI `diverted`, Wingbits path, aircraft on the ground at another airport | **Confirmed** or dismissed |
-| Close | per event | FR24 landing time | closed 30 min after landing, or 3 h after the last data |
-
-## Data
-
-| Table | Holds |
-| --- | --- |
-| `flights` | one record per flight and where its route came from |
-| `positions` | monitored flights only; kept 7 days, longer when the flight has an event |
-| `events` | state, airport, confidence, evidence and history |
-| `source_usage` | calls and credits per source per day |
-
-## Cost
-
-| Source | Use | Monthly cost |
+| Information | Source | Notes |
 | --- | --- | --- |
-| OpenSky | world snapshot every 2 min (2,880 of 4,000 daily credits) | free |
-| Wingbits | participant plan, 30,000 requests: ~26,000 for testing and collecting cells (B14), the rest for suspects | free |
-| Routes file | planned routes, downloaded once a day | free |
-| Flightradar24 Explorer | suspects and missing routes | US$ 9 |
-| AeroAPI Personal | suspects only, capped at US$ 4.50 | free tier |
+| Which flights the airline operates | FR24 flight summary light (`operating_as`) | every 30 min, 10 min behind real time |
+| Origin and planned destination | FR24 (the airline's flight data) | strong; no community routes file any more |
+| Registration, transponder hex, aircraft type | FR24 | hex matches Wingbits; registration chains the day |
+| Position, altitude, speed, heading, squawk | Wingbits | snapshot every 15 min; watched flights every 2 min |
+| Autopilot selected altitude/heading, emergency | Wingbits `/flights/{hex}` | confirmation only |
+| Diversion confirmed | FR24 `dest_icao_actual`, or the aircraft seen on the ground at another airport | FR24 often fills it only at landing |
+| What really happened (closure) | the chain (next flight of the same aircraft), our arrival, FR24 for the rest | daily |
 
-## Open questions
+## Budget (Vueling, ~600 flights a day in winter, ~730 in summer)
 
-- ~~Wingbits area and batch counting~~ answered on the first real run: 150 nm per query, a
-  batch counts as one request. OpenSky is the primary position source (decision B8).
-- When FR24 fills `dest_icao_actual` in a real diversion: during the flight or after landing.
-- ~~Quality of the routes file~~ answered on 2026-11-29: not good enough to alert on (3 of 3
-  suspects had a wrong route). It stays as a free hint; suspects are checked with FR24 (B11).
-- First version: Vueling only, or all monitored airlines.
+| Source | Use | Per day | Per month | Plan |
+| --- | --- | --- | --- | --- |
+| FR24 | listing | ~650 credits | | |
+| FR24 | confirmations | ~50 | | |
+| FR24 | closure (broken chains only) | ~100–150 | | |
+| **FR24** | | **~850** | **~25,000** | 60,000 (cap 1,900 a day) |
+| Wingbits | snapshot, 1–3 requests × 96 | ~290 requests | | |
+| Wingbits | watch, 1 request every 2 min while anything is watched (~6 h a day assumed) | ~180 | | |
+| **Wingbits** | | **~470** | **~14,000** | 30,000 |
+
+Estimates to check against the stored `runs.spent` after the first days. If Wingbits runs
+ahead of the month, the watch slows down on its own (B20).
+
+## Jobs (`app/worker.py`)
+
+| Job | Clock | Module | Writes |
+| --- | --- | --- | --- |
+| listing | `LISTING_EVERY_MINUTES` (30) | `app/pipeline/listing.py` | `flights` |
+| snapshot | `SNAPSHOT_EVERY_MINUTES` (15) | `app/pipeline/snapshot.py` | `positions` (snapshot), `watches`, `events` |
+| watch | `WATCH_EVERY_MINUTES` (2) | `app/pipeline/watch.py` | `positions` (watch, path), `events`, `watches` |
+| closure | hourly, acts once a day after `CLOSURE_HOUR_UTC` (10) | `app/pipeline/closure.py` | `closure_days`, `closure_flights` |
+
+Every run writes a row in `runs` (counts, cost per source, errors). A failing source never
+stops the worker: the error is stored with the run and the next run tries again (the listing
+keeps its window until it succeeds).
+
+## Known limits
+
+- A flight is listed 10 to 40 minutes after FR24 first sees it; the snapshot meanwhile counts
+  it as `unlisted`.
+- A diversion decided on the approach can show up only at the next snapshot (up to 15 min
+  late). The closure measures this ("late"); METAR (phase 2) is the planned answer.
+- The airborne window is estimated from FR24's times and the route length; it decides which
+  flights the snapshot looks for and how coverage is counted, not the outcome of the closure.
+- Wingbits sees only where it has receivers; the Coverage tab shows the routes it misses.

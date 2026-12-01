@@ -1,19 +1,15 @@
 # Local stack: scripts/start.sh brings it up and opens the dashboard.
-# In the cloud the same image runs with variables from the secret store and a managed
-# Postgres instead of the db service.
+# On AWS the same file runs with deploy/aws/compose.yml on top (HTTPS and a password).
 x-app: &app
   build: .
   env_file: .env
   environment:
     # Inside docker compose the database is the "db" service, whatever .env says.
     DATABASE_URL: postgresql+psycopg://gfdm:gfdm@db:5432/gfdm
-    # Keys: passed from the shell, where scripts/start.sh puts them from the macOS Keychain.
-    # Never written in a file of this folder. In the cloud they come from the secret store.
-    OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
-    OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
-    WINGBITS_API_KEY: ${WINGBITS_API_KEY:-}
+    # Keys: passed from the shell, where scripts/start.sh puts them from the macOS Keychain
+    # (scripts/cloud-start.sh from Parameter Store). Never written in a file of this folder.
     FR24_API_TOKEN: ${FR24_API_TOKEN:-}
-    AEROAPI_KEY: ${AEROAPI_KEY:-}
+    WINGBITS_API_KEY: ${WINGBITS_API_KEY:-}
 
 services:
   db:
@@ -25,37 +21,29 @@ services:
     ports:
       - "127.0.0.1:5433:5432"  # for a SQL client on the Mac; 5433 avoids a local Postgres
     volumes:
-      # "data", not "pgdata": the previous system left its own database in
-      # <project>_pgdata (schema 0006). That volume is left untouched; remove it with
-      # docker volume rm global-flight-disruption-monitor_pgdata once it is not needed.
-      - data:/var/lib/postgresql/data
+      # "pipeline": the FR24 + Wingbits schema (B19). The OpenSky-era database stays untouched
+      # in the volume "data"; remove it once it is not needed:
+      #   docker volume rm global-flight-disruption-monitor_data
+      - pipeline:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gfdm"]
       interval: 5s
       retries: 10
     restart: unless-stopped
 
-  # Runs once on every start: migrations, airports and the routes of the monitored airlines.
+  # Runs once on every start: migrations and the airports table.
   migrate:
     <<: *app
-    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports && python -m app.storage.routes"]
+    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.airports"]
     depends_on:
       db:
         condition: service_healthy
 
-  # The cycle: every 2 minutes, positions -> routes -> detection -> confirmation.
+  # The jobs: FR24 list every 30 min, Wingbits snapshot every 15 min, watch every 2 min,
+  # daily closure (app/worker.py).
   worker:
     <<: *app
-    command: ["python", "-m", "app.cycle"]
-    restart: unless-stopped
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-
-  # Once a day: what FR24 says happened yesterday vs what we detected (B15).
-  crosscheck:
-    <<: *app
-    command: ["python", "-m", "app.crosscheck"]
+    command: ["python", "-m", "app.worker"]
     restart: unless-stopped
     depends_on:
       migrate:
@@ -73,4 +61,4 @@ services:
         condition: service_completed_successfully
 
 volumes:
-  data:
+  pipeline:

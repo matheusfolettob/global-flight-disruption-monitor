@@ -1,4 +1,4 @@
-"""Wingbits Customer API — live positions from the Wingbits ADS-B network.
+"""Wingbits Customer API: live positions from the Wingbits ADS-B network (B20).
 
 Docs: https://customer-api.wingbits.com/docs (OpenAPI: /docs/openapi.json)
 Auth: ``x-api-key`` header. Plan: participant Starter, 30,000 requests a month.
@@ -6,71 +6,28 @@ Auth: ``x-api-key`` header. Plan: participant Starter, 30,000 requests a month.
 Calls
 - ``GET /v1/account/usage``: plan, per-minute limit, monthly quota and ``geoQueryMaxNm``
   (largest area allowed per query). Free: does not use the monthly quota.
-- ``GET /v1/flights`` by=box (la, lo, w, h) or by=radius (la, lo, rad), unit nm: positions.
-- ``POST /v1/flights``: several areas in one request, results per ``alias``.
-- ``GET /v1/flights/search?query=``: one live flight by callsign, hex, registration or IATA
-  flight number (``null`` when not visible).
+- ``POST /v1/flights``: several areas in one request, results per ``alias``. Used for the
+  15-minute snapshot of the network and the 2-minute watch.
 - ``GET /v1/flights/{id}``: one live aircraft with every field, including the altitude and
-  heading selected on the autopilot and the emergency status.
-- ``GET /v1/flights/{id}/path``: the track.
-- ``GET /v1/flights/details/{icao24}`` and ``POST /v1/flights/details`` (up to 100):
-  registration, type and operator.
+  heading selected on the autopilot and the emergency status (confirmation).
+- ``GET /v1/flights/{id}/path``: the track (once per alert, for its map).
 
 Confirmed on the first real run (2026-11-29): a batch of areas counts as one request; the
 participant plan allows 150 nm per query and 12 requests a minute; a batch takes up to 80
-areas (100 answered 403). Still assumed: ``{id}``
-in /flights/{id} is the ICAO hex. With 150 nm areas Wingbits cannot cover Europe every
-2 minutes within 30,000 requests a month: it follows suspected flights, OpenSky covers the map.
+areas (100 answered 403).
 """
-
-import math
 
 import httpx
 
 from app.sources.budget import Budget
-from app.sources.convert import as_int, callsign_matches, clean, parse_time
+from app.sources.convert import as_int, clean, parse_time
 from app.sources.http import JsonHttp, RateLimiter
-from app.sources.models import (
-    AircraftDetails,
-    AircraftState,
-    AutopilotState,
-    SourceUsage,
-    TrackPoint,
-)
+from app.sources.models import AircraftState, AutopilotState, SourceUsage, TrackPoint
 
 SOURCE = "wingbits"
 BASE_URL = "https://customer-api.wingbits.com"
-MAX_DETAILS_PER_CALL = 100
 AREAS_PER_BATCH = 80  # tested 2026-11-29: 80 accepted, 100 refused (403)
-
-BBox = tuple[float, float, float, float]
-
-
-def split_area(bbox: BBox, max_nm: float) -> list[dict]:
-    """Cover ``bbox`` with boxes no larger than ``max_nm`` on each side (nautical miles)."""
-    lamin, lomin, lamax, lomax = bbox
-    rows = max(1, math.ceil((lamax - lamin) * 60 / max_nm))
-    row_deg = (lamax - lamin) / rows
-    boxes = []
-    for r in range(rows):
-        la = lamin + row_deg * (r + 0.5)
-        width_nm = (lomax - lomin) * 60 * math.cos(math.radians(la))
-        cols = max(1, math.ceil(width_nm / max_nm))
-        col_deg = (lomax - lomin) / cols
-        for c in range(cols):
-            lo = lomin + col_deg * (c + 0.5)
-            boxes.append(
-                {
-                    "alias": f"r{r}c{c}",
-                    "by": "box",
-                    "la": round(la, 4),
-                    "lo": round(lo, 4),
-                    "w": round(min(width_nm / cols, max_nm), 1),
-                    "h": round(min(row_deg * 60, max_nm), 1),
-                    "unit": "nm",
-                }
-            )
-    return boxes
+REQUESTS_PER_MINUTE = 12  # participant plan; /usage updates it
 
 
 def state_from(row: dict) -> AircraftState | None:
@@ -96,18 +53,6 @@ def state_from(row: dict) -> AircraftState | None:
     )
 
 
-def details_from(d: dict) -> AircraftDetails:
-    return AircraftDetails(
-        icao24=str(d.get("icao24", "")).lower(),
-        registration=d.get("registration"),
-        type_code=d.get("typecode") or d.get("icaoAircraftType"),
-        model=d.get("model"),
-        operator=d.get("operator"),
-        operator_icao=d.get("operatorIcao"),
-        operator_iata=d.get("operatorIata"),
-    )
-
-
 class WingbitsClient:
     def __init__(
         self,
@@ -117,7 +62,7 @@ class WingbitsClient:
         rate_limiter: RateLimiter | None = None,
     ):
         self.budget = budget
-        self.limiter = rate_limiter or RateLimiter(None)
+        self.limiter = rate_limiter or RateLimiter(REQUESTS_PER_MINUTE)
         self.max_area_nm: float | None = None
         """Largest query side allowed by the plan (from /usage); None = unknown or no limit."""
         self._http = JsonHttp(
@@ -160,18 +105,6 @@ class WingbitsClient:
         self.budget.charge(SOURCE, cost)
         return body
 
-    def flights_box(self, la: float, lo: float, w_nm: float, h_nm: float) -> list[AircraftState]:
-        rows = self._paid_get(
-            "/v1/flights", {"by": "box", "la": la, "lo": lo, "w": w_nm, "h": h_nm, "unit": "nm"}
-        )
-        return [s for s in (state_from(r) for r in rows or []) if s]
-
-    def flights_radius(self, la: float, lo: float, rad_nm: float) -> list[AircraftState]:
-        rows = self._paid_get(
-            "/v1/flights", {"by": "radius", "la": la, "lo": lo, "rad": rad_nm, "unit": "nm"}
-        )
-        return [s for s in (state_from(r) for r in rows or []) if s]
-
     def flights_batch(self, areas: list[dict]) -> dict[str, list[AircraftState]]:
         """Several areas in one request. Each area: alias, by, la, lo, w/h or rad, unit."""
         out: dict[str, list[AircraftState]] = {}
@@ -185,26 +118,7 @@ class WingbitsClient:
                 out[item.get("alias", "")] = states
         return out
 
-    def flights_in(self, bbox: BBox, default_max_nm: float = 150) -> list[AircraftState]:
-        """Every aircraft in ``bbox``, split into boxes the plan accepts, one entry per hex."""
-        areas = split_area(bbox, self.max_area_nm or default_max_nm)
-        latest: dict[str, AircraftState] = {}
-        for states in self.flights_batch(areas).values():
-            for s in states:
-                if s.icao24 not in latest or s.observed_at > latest[s.icao24].observed_at:
-                    latest[s.icao24] = s
-        return list(latest.values())
-
-    def airline_states(self, airlines: list[str], bbox: BBox) -> list[AircraftState]:
-        return [s for s in self.flights_in(bbox) if callsign_matches(s.callsign, airlines)]
-
     # --- one flight ---
-
-    def search(self, query: str) -> AircraftState | None:
-        """Callsign (VLG24CL), hex, registration or IATA flight number (VY1234)."""
-        body = self._paid_get("/v1/flights/search", {"query": query})
-        row = (body or {}).get("flight")
-        return state_from(row) if row else None
 
     def flight(self, icao24: str) -> tuple[AircraftState | None, AutopilotState | None]:
         """Live aircraft with the autopilot fields; (None, None) when it is no longer live."""
@@ -241,23 +155,3 @@ class WingbitsClient:
                 )
             )
         return sorted(out, key=lambda t: t.observed_at)
-
-    # --- aircraft registry ---
-
-    def details(self, icao24: str) -> AircraftDetails | None:
-        self.budget.check(SOURCE, 1)
-        body, _ = self._http.request("GET", f"/v1/flights/details/{icao24}", allow_404=True)
-        self.budget.charge(SOURCE, 1)
-        return details_from(body) if body else None
-
-    def details_batch(self, icao24s: list[str]) -> dict[str, AircraftDetails | None]:
-        out: dict[str, AircraftDetails | None] = {}
-        for i in range(0, len(icao24s), MAX_DETAILS_PER_CALL):
-            chunk = icao24s[i : i + MAX_DETAILS_PER_CALL]
-            self.budget.check(SOURCE, 1)
-            body = self._http.post("/v1/flights/details", json={"icao24s": chunk})
-            self.budget.charge(SOURCE, 1)
-            for item in body or []:
-                d = item.get("details")
-                out[str(item.get("icao24", "")).lower()] = details_from(d) if d else None
-        return out

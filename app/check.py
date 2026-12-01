@@ -1,4 +1,4 @@
-"""Shows which sources the .env configures and their limits. Makes no network call.
+"""Shows which sources the settings configure, their limits and the jobs' clocks. No network.
 
 python -m app.check
 """
@@ -8,16 +8,19 @@ from app.sources.factory import build_sources
 
 
 def main() -> None:
-    settings = get_settings()
-    sources = build_sources(settings)
+    s = get_settings()
+    sources = build_sources(s)
     configured = set(sources.configured())
-    print(f"Run mode: {settings.run_mode}   Airlines: {', '.join(settings.airlines)}\n")
+    print(f"Run mode: {s.run_mode}   Airlines: {', '.join(s.airlines)}\n")
     for name, bucket in sources.budget.snapshot().items():
         status = "configured" if name in configured else "no key"
         print(f"  {name:<9} {status:<11} limit {bucket['limit']:g} {bucket['unit']}/"
               f"{bucket['period']}")  # fmt: skip
-    print(f"\n  OpenSky area: {settings.opensky_area or 'whole world'}")
-    print(f"  Wingbits area: {settings.wingbits_area}")
+    print(f"\n  listing  every {s.listing_every_minutes} min (FR24)")
+    print(f"  snapshot every {s.snapshot_every_minutes} min (Wingbits)")
+    print(f"  watch    every {s.watch_every_minutes} min (Wingbits, watched flights only)")
+    print(f"  closure  daily after {s.closure_hour_utc:02d}:00 UTC, "
+          f"at most {s.closure_max_credits} FR24 credits")  # fmt: skip
 
 
 if __name__ == "__main__":

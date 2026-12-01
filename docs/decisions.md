@@ -3,6 +3,27 @@
 Each decision has a code to cite in code, PRs and documents. The decisions of the previous
 design (D1 to D25, 2026-11-28) are in the `main` branch history.
 
+## 2026-12-01 · FR24 list + Wingbits positions
+
+Why: OpenSky does not answer from AWS (its blocklist covers the big clouds; tested
+2026-11-29: no answer in 20 s), it missed flights, and the Wingbits quota was going to the
+coverage cells (~26,000 of 30,000 requests a month). Matheus chose to simplify: Vueling only,
+FR24 as the main source of which flights exist, Wingbits for positions, both used sparingly.
+The OpenSky-era code is kept in the branch `archive/v1-opensky-2026-11-29`.
+
+| # | Decision | Choice |
+| --- | --- | --- |
+| B19 | The list of flights comes from FR24 (replaces B2's OpenSky, B9's routes file and B11's route check) | Every 30 min (`LISTING_EVERY_MINUTES`) FR24 flight summary light, `operating_as=VLG`, for flights first seen since the last listing, in 15-minute windows (a full window of 20 rows is asked again in halves, down to 5 min). Windows never overlap and end 10 min before now (a flight seen a minute ago may not be searchable yet), so each flight is paid once: 1 credit while flying, 2 if already landed, 1 per empty window. After a stop, at most 3 h back (`LISTING_BACKFILL_HOURS`). Each flight brings route, registration, hex and (if airborne) takeoff time. ~650 credits a day for ~600 flights |
+| B20 | Positions from Wingbits: a 15-minute snapshot, a 2-minute watch (replaces B2, B8, B12, B13, B14) | **Snapshot** every 15 min (`SNAPSHOT_EVERY_MINUTES`): the 150 nm grid cells crossed by the routes of the listed flights that may be in the air (estimated window: takeoff or first seen + 15 min, to landing or route length at 430 kt + 20 min), up to 80 boxes per request (1–3 requests). Matched by hex, callsign as fallback; airline aircraft not in the list are counted (a free check of the list). **Clues** (`app/detection/clues.py`): emergency squawk, low far from both ends, receding from the destination, off track, holding near the destination. A clue puts the flight on the **watch**: every 2 min (`WATCH_EVERY_MINUTES`) one request with a 150 nm box around each watched flight (moved along its heading when the position is old); the detection engine runs on those positions. A flight leaves the watch when its alert closes, it is seen arriving at its destination, it has had no clue for 45 min (`WATCH_CLEAR_MINUTES`) or it is lost for 1 h. If Wingbits spending runs ahead of the month, the watch interval stretches by the same factor. ~290 snapshot + ~180 watch requests a day |
+| B21 | Daily closure by chaining each aircraft's flights (replaces B15's full crosscheck) | An aircraft takes off from where it landed. After 10:00 UTC (`CLOSURE_HOUR_UTC`) the previous UTC day is settled: seen arriving at the planned destination (Wingbits) or next flight of the same registration leaving from the planned destination → normal, free. Broken chain, no next flight, no registration, seen landing elsewhere, or an alert on the flight → FR24 flight summary by id (2 credits a flight, at most `CLOSURE_MAX_CREDITS`=400). Outcomes as before: detected (with lead time), late, missed, false alarm, ok, plus unknown when FR24 could not be asked. Coverage per flight = snapshots that saw it / snapshots while it flew. A day that began before the worker's first listing is skipped (partly watched). ~100–150 credits a day instead of ~1,400 |
+| B22 | AeroAPI out for now | Matheus is not convinced by its data (the `diverted` flag failed in tests); it comes back in a later stage, with its client from the archive branch. Confirmation of a possible diversion: FR24 summary by id (1 credit while flying) + Wingbits `/flights/{hex}` (autopilot selections, emergency), at most every 10 min per flight; Wingbits path once per alert for its map |
+| B23 | One worker, fresh schema | One process runs the four jobs (`app/worker.py`), so the budget lives in one place; each run leaves a row in `runs` (counts, cost per source, errors). New schema in one migration (0001) in a new Docker volume (`pipeline`); the OpenSky-era volume (`data`) is left untouched |
+| B24 | Planned schedule and weather: later | No free flight-by-flight planned schedule exists for Europe (EUROCONTROL NM B2B and DDR2 are for eligible organizations; its public daily counts are of operated flights). The chain (B21) and the `unlisted` count (B20) check the FR24 list for free; a daily EUROCONTROL count per operator is the next double-check, once a machine-readable source is found. METAR (aviationweather.gov, free) is phase 2: watch approaches to airports with bad weather |
+
+Superseded by the table above: B2 (positions), B8 (Wingbits role), B9 and B11 (routes),
+B12–B14 (coverage cells), B15 (crosscheck). B16 still holds with two keys: `FR24_API_TOKEN`
+and `WINGBITS_API_KEY`.
+
 ## 2026-11-29 · Lean baseline
 
 | # | Decision | Choice |

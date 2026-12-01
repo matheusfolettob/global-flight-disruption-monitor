@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the monitor (database, cycle, dashboard) and opens the dashboard.
+# Starts the monitor (database, worker, dashboard) and opens the dashboard.
 # Data is kept between runs. Stop with scripts/stop.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,7 +27,7 @@ if ! grep -q '^RUN_MODE=live' .env; then
 fi
 
 # Keys come from the macOS Keychain (scripts/keys.sh), never from a file in this folder.
-KEYS=(OPENSKY_CLIENT_ID OPENSKY_CLIENT_SECRET WINGBITS_API_KEY FR24_API_TOKEN AEROAPI_KEY)
+KEYS=(FR24_API_TOKEN WINGBITS_API_KEY)
 if grep -qE "^($(IFS='|'; echo "${KEYS[*]}"))=." .env; then
   say "There are keys written in .env. Move them to the Keychain first: scripts/keys.sh import"
   exit 1
@@ -42,7 +42,7 @@ if command -v security >/dev/null 2>&1; then
 Add one with: scripts/keys.sh set NAME"
 fi
 
-say "Starting: database, migrations, airports and routes, cycle, dashboard..."
+say "Starting: database, migrations, airports, worker, dashboard..."
 if ! docker compose up -d --build --remove-orphans; then
   say "Something did not start. Status and the last lines of the setup step:"
   docker compose ps -a
@@ -56,8 +56,8 @@ for _ in $(seq 1 90); do
     printf ' ready.\n'
     if command -v open >/dev/null 2>&1; then open "$URL"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$URL"; fi
     say "Dashboard: $URL
-First cycle runs now; aircraft appear within 2 minutes.
-Cycle log:  scripts/logs.sh
+The worker lists the flights now; aircraft appear after the first snapshot (a minute).
+Worker log: scripts/logs.sh
 Stop:       scripts/stop.sh"
     exit 0
   fi

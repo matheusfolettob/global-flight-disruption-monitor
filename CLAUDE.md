@@ -10,8 +10,8 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
    macOS Keychain (`scripts/keys.sh`); `.env` holds settings only. To know which keys exist:
    `scripts/keys.sh` (prints names, never values).
 2. **No paid or quota API call without Matheus's explicit OK** in the conversation, including
-   test calls (FR24 credits, AeroAPI dollars, Wingbits requests, OpenSky credits). Say what the
-   call costs first. Diagnostics read the logs and the database, not the APIs.
+   test calls (FR24 credits, Wingbits requests). Say what the call costs first. Diagnostics
+   read the logs and the database (`runs`, `positions`, `watches`), not the APIs.
 3. **Build in GitHub, not on his computer.** Branch → PR → he merges → `git pull` →
    `scripts/start.sh`. Commit and PR text in English; talk to him in Brazilian Portuguese,
    plain and direct; he is visual (diagrams, tables, screenshots).
@@ -20,48 +20,45 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
 5. Keep the folder clean: no new config files, no diagnostic files in the repo (`runs/` is
    ignored), no half-used sources. Every decision goes in `docs/decisions.md`.
 
-## State (2026-11-29)
+## State (2026-12-01)
 
-- **Scope: Vueling only** (`MONITORED_AIRLINES=VLG`), decision B17.
-- **Cycle every 2 min** (`app/cycle.py`, service `worker`):
-  - positions from OpenSky, whole world;
-  - Wingbits only in the cells where tests showed it adds aircraft (B14);
-  - routes from the routes file, a hint only, checked with FR24 before any alert (B11);
-  - detection (`app/detection/`);
-  - confirmation of suspects with FR24 + AeroAPI.
-- **Coverage** (B13, B14, `app/coverage/`): the world in 150 nm cells. Only cells where Vueling
-  flies are in scope. Each one is tested with Wingbits against OpenSky, and its status (OpenSky
-  covers / Wingbits adds / nobody sees) changes after 3 agreeing tests.
-- **Daily crosscheck** (B15, `app/crosscheck.py`, service `crosscheck`): after 03:00 UTC it
-  reads every Vueling flight of the previous UTC day from FR24 and records, per flight:
-  - FR24's verdict: diverted, returned or normal;
-  - our outcome: detected (minutes before landing), late, missed, false alarm or ok;
-  - how much of the flight our free sources saw.
-
-  This is the real-life backtest Matheus wants: the motor runs, and each morning the
-  Crosscheck tab says what it caught and how early. Manual run, which asks before spending:
-  `docker compose exec crosscheck python -m app.crosscheck --day YYYY-MM-DD`.
-- **Dashboard** (`app/web/`, D3 map, dark theme): Live, History, Coverage, Crosscheck.
-- **AWS** (B18, `docs/cloud-aws.md`): the same compose on one EC2 `t4g.small`, keys in
-  Parameter Store `/gfdm/*`, Caddy with HTTPS and a password in front of the dashboard
-  (`deploy/aws/`, `scripts/cloud-start.sh`). Only one place runs at a time: the Mac or AWS
-  (they share the API quotas). Matheus does the console steps; never handle key values.
-- **Budget:**
-  - FR24 Explorer: 60,000 credits a month, daily cap `FR24_DAILY_CREDIT_CAP`=1900; the
-    crosscheck uses ~1,400 a day.
-  - Wingbits: 30,000 requests a month, ~26,000 used by the coverage cells.
-  - OpenSky: 4,000 credits a day, 4 per cycle.
-  - AeroAPI: US$ 4.50 a month.
+- **Scope: Vueling only** (`MONITORED_AIRLINES=VLG`), Europe.
+- **Sources: FR24 and Wingbits only** (B19–B22). OpenSky, the routes file, the coverage cells
+  and AeroAPI were removed; their code is in the branch `archive/v1-opensky-2026-11-29`.
+  AeroAPI comes back in a later stage (B22).
+- **One worker** (`app/worker.py`, service `worker`) runs four jobs ([architecture](docs/architecture.md)):
+  - **listing** every 30 min: FR24 flight summary light, `operating_as=VLG`, flights first seen
+    since the last listing; each flight paid once (B19);
+  - **snapshot** every 15 min: Wingbits, the 150 nm cells crossed by the routes of flights that
+    may be in the air; clues put flights on the watch (B20);
+  - **watch** every 2 min: Wingbits, one box per watched flight, one request; the detection
+    engine; confirmation with FR24 by id + Wingbits autopilot (B20, B22);
+  - **closure** daily after 10:00 UTC: settles yesterday by chaining each aircraft's flights,
+    FR24 only where the chain breaks; detected / late / missed / false alarm (B21).
+- **Dashboard** (`app/web/`, D3 map, dark theme): Live, History (alerts + watches), Coverage
+  (per route), Crosscheck (the daily closure).
+- **Database**: fresh schema, migration 0001, Docker volume `pipeline` (B23). The OpenSky-era
+  volume `data` is untouched.
+- **AWS** (B18, `docs/cloud-aws.md`): same compose on one EC2 `t4g.small`, keys in Parameter
+  Store `/gfdm/*`, Caddy with HTTPS and a password. Stopped since 2026-11-29 (OpenSky did not
+  answer from AWS; no longer needed). Only one place runs at a time: the Mac or AWS.
+- **Budget** (estimates, check `runs.spent` after the first days):
+  - FR24 Explorer: 60,000 credits a month, daily cap 1,900; expected ~850 a day.
+  - Wingbits: 30,000 requests a month; expected ~470 a day; the watch slows down if the
+    month runs ahead.
 
 ## Open questions
 
-- The first crosscheck results (first run: the night after this was merged). Look at missed
-  and late flights, and at coverage per flight, before changing detection rules.
-- FR24 cost per crosscheck run: compare the stored `credits` with the ~1,400 estimate.
+- First real days: Wingbits coverage of the FR24 list (Coverage tab), `unlisted` counts, cost
+  per job, how many flights the chain settles for free, clues that were noise.
+- FR24 from AWS: never called from there yet.
+- Next: a daily EUROCONTROL count per operator as a double-check of the list (find a
+  machine-readable source first), then METAR (phase 2, B24).
 
 ## Where things are
 
-`app/sources` (one client per API), `app/flows` (positions, routes, route check,
-confirmation), `app/detection`, `app/coverage`, `app/crosscheck.py`, `app/cycle.py`,
-`app/storage` (tables, repo), `app/web`, `migrations/` (0001–0008), `tests/` (no real API),
-`scripts/` (start, stop, logs, keys, check, cloud-start), `deploy/aws/` (EC2 setup), `docs/`.
+`app/sources` (FR24 and Wingbits clients, HTTP, budget), `app/pipeline` (listing, snapshot,
+watch, closure, confirm, assess, expected, coverage, grid), `app/detection` (clues, engine),
+`app/storage` (tables, repo, airports), `app/worker.py`, `app/web`, `migrations/` (0001),
+`tests/` (no real API; `test_pipeline.py` runs the four jobs end to end), `scripts/` (start,
+stop, logs, keys, check, cloud-start), `deploy/aws/`, `docs/`.

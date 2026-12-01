@@ -1,86 +1,83 @@
-"""Dashboard API on the database a real cycle wrote (recorded responses, SQLite)."""
+"""Dashboard API on a database the jobs wrote (recorded responses, SQLite)."""
 
+from datetime import UTC, datetime, timedelta
+
+import pytest
 from fastapi.testclient import TestClient
 
+from app.config import get_settings
+from app.pipeline import closure
+from app.storage import db, repo
 from app.web.main import app
-from tests.test_cycle import env, fr24_route, settings, vector  # noqa: F401  (fixture)
-from tests.test_detection import BCN, LLEIDA, ZAZ, fly
-from tests.test_opensky import TOKEN_PATH
+from tests.test_pipeline import ZAZ, flying, fr24_row, run, wb_row, world  # noqa: F401
 
 
-def _run_diversion(api, monkeypatch):
-    from datetime import UTC, datetime
-
-    from app import cycle
-    from app.sources.factory import build_sources
-
-    # Shift the tracks to "now" so /api/live sees them as recent.
-    shift = (
-        datetime.now(UTC).replace(second=0, microsecond=0)
-        - fly(LLEIDA, ZAZ, 10, t0=12)[-1].observed_at
-    )
-    track = [p.__class__(**{**p.__dict__, "observed_at": p.observed_at + shift})
-             for p in fly((41.45, -0.2), BCN, 10) + fly(LLEIDA, ZAZ, 10, t0=12)]  # fmt: skip
-    api.add("POST", TOKEN_PATH, {"access_token": "t", "expires_in": 1800})
-    for p in track:
-        api.add("GET", "/api/states/all", {"states": [vector(p)]})
-    api.add("GET", "/api/usage", {"data": []})
-    api.add("GET", "/api/flight-summary/light", fr24_route())
-    st = settings()
-    sources = build_sources(st, transport=api.transport)
-    state = cycle.CycleState()
-    for p in track:
-        cycle.run_once(st, sources, state, p.observed_at)
-    monkeypatch.setenv("OPENSKY_CLIENT_ID", "id")
-    monkeypatch.setenv("OPENSKY_CLIENT_SECRET", "s")
-    from app.config import get_settings
-
+@pytest.fixture
+def story(world, monkeypatch):  # noqa: F811
+    """The diversion of test_pipeline, ending a few minutes ago (so it is 'live')."""
+    w = world
+    monkeypatch.setenv("FR24_API_TOKEN", "f")  # the dashboard shows which keys are set
     get_settings.cache_clear()
+    t0 = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=30)
+    w.listing = [fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL",
+                          t0 - timedelta(minutes=50), takeoff=t0 - timedelta(minutes=35))]  # fmt: skip
+    w.by_id["z1"] = {**w.listing[0], "dest_icao_actual": "LEZG"}
+    run(w, "listing", t0)
+    lleida = (41.62, 0.60)
+    w.aircraft = [wb_row("3443d1", "VLG2001", *lleida, t0)]
+    run(w, "snapshot", t0)
+    pos = flying(lleida, ZAZ, 3)
+    w.aircraft = [wb_row("3443d1", "VLG2001", *pos, t0 + timedelta(minutes=15), heading=250)]
+    run(w, "snapshot", t0 + timedelta(minutes=15))
+    for minute in (17, 19, 21, 23):
+        pos = flying(pos, ZAZ, 1)
+        w.aircraft = [wb_row("3443d1", "VLG2001", *pos, t0 + timedelta(minutes=minute),
+                             heading=250)]  # fmt: skip
+        run(w, "watch", t0 + timedelta(minutes=minute))
+    with db.session_scope() as s:
+        w.ctx.airports = repo.airports(s)
+        closure.close_day(w.ctx, s, t0.date(), "VLG", 400, t0 + timedelta(days=1), {})
+    return t0
 
 
-def test_dashboard_endpoints(env, api, monkeypatch):  # noqa: F811
-    _run_diversion(api, monkeypatch)
+def test_dashboard_endpoints(story):
     client = TestClient(app)
     assert client.get("/health").json() == {"ok": True}
+
     s = client.get("/api/summary").json()
-    assert s["last_cycle"]["source"] == "opensky" and s["last_cycle"]["aircraft"] == 1
-    assert s["open_events"] == 1 and s["flights_today"] == 1
+    assert s["runs"]["listing"]["stats"]["listed"] == 1
+    assert s["runs"]["snapshot"]["ok"] and s["runs"]["watch"]["stats"]["watched"] == 1
+    assert s["open_events"] == 1 and s["watched"] == 1 and s["airborne"] == 1
     spend = {x["source"]: x for x in s["spend"]}
-    assert spend["opensky"]["used"] > 0 and spend["opensky"]["configured"]
+    assert spend["wingbits"]["used"] > 0 and spend["fr24"]["configured"]
+
     live = client.get("/api/live").json()
-    assert live[0]["callsign"] == "VLG2001" and live[0]["origin"] == "MAD"
-    assert live[0]["event"] == "possible" and live[0]["event_id"]
-    assert live[0]["origin_ap"]["lat"] is not None
-    assert live[0]["route_source"] == "fr24" and live[0]["route_verified"]
-    assert s["route_checks_24h"]["routes_checked"] == 1
-    track = client.get(f"/api/flights/{live[0]['flight_id']}/track").json()
-    assert len(track) > 5 and {"lat", "lon", "at"} <= set(track[0])
-    assert client.get("/api/flights/999/track").status_code == 404
-    events = client.get("/api/events").json()
-    e = events[0]
-    assert (e["origin"], e["planned"], e["airport"], e["basis"]) == (
-        "MAD",
-        "BCN",
-        "ZAZ",
-        "inferred",
-    )
-    detail = client.get(f"/api/events/{e['id']}").json()
-    assert detail["airports"]["candidate"]["iata"] == "ZAZ" and len(detail["track"]) > 5
-    assert detail["history"] and detail["evidence"]
-    assert client.get("/api/events?status=recent").status_code == 200
-    assert client.get("/api/events?status=bad").status_code == 400
+    assert len(live) == 1 and live[0]["event"] == "confirmed" and live[0]["kind"] == "watch"
+    assert live[0]["watch"]["reason"] == "receding" and live[0]["destination"] == "BCN"
+
+    alerts = client.get("/api/events").json()
+    assert alerts[0]["airport"] == "ZAZ" and alerts[0]["basis"] == "provider"
+    detail = client.get(f"/api/events/{alerts[0]['id']}").json()
+    assert {p["kind"] for p in detail["track"]} == {"snapshot", "watch", "path"}
+    assert detail["registration"] == "EC-MLD" and detail["history"]
     assert client.get("/api/events/999").status_code == 404
-    assert e["candidate_ap"]["iata"] == "ZAZ"
-    page = client.get("/")
-    assert page.status_code == 200 and "Flight Disruption Monitor" in page.text
-    for asset in ("/static/app.js", "/static/style.css", "/static/vendor/d3.min.js"):
-        assert client.get(asset).status_code == 200
-    world = client.get("/static/world.json").json()
-    assert world["type"] == "FeatureCollection" and len(world["features"]) > 100
+    assert len(client.get(f"/api/flights/{alerts[0]['flight_id']}/track").json()) >= 6
+
+    watches = client.get("/api/watches").json()
+    assert watches[0]["flight"] == "VY2001" and watches[0]["ended_at"] is None
+
+    cov = client.get("/api/coverage").json()
+    assert [x["seen"] for x in cov["series"]] == [1, 1]
+
+    days = client.get("/api/closure").json()
+    assert days[0]["flights"] == 1 and days[0]["checked"] == 1
+    day = client.get(f"/api/closure/{days[0]['day']}").json()
+    assert day["flights"][0]["outcome"] in ("detected", "unknown", "late")
+    assert client.get("/api/closure/2001-01-01").status_code == 404
+    assert client.get("/api/closure/nope").status_code == 400
 
 
-def test_empty_database(env):  # noqa: F811
+def test_page_and_assets_are_served(world):  # noqa: F811
     client = TestClient(app)
-    s = client.get("/api/summary").json()
-    assert s["last_cycle"] is None and s["open_events"] == 0
-    assert client.get("/api/live").json() == [] and client.get("/api/events").json() == []
+    assert "Flight Disruption Monitor" in client.get("/").text
+    assert client.get("/static/app.js").status_code == 200

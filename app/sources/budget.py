@@ -2,16 +2,15 @@
 
 Each source has one bucket (credits, requests or dollars) that resets every UTC day or every
 month. A client asks ``check`` before calling and ``charge`` after the call, and can ``sync``
-the bucket with the number the source itself reports (OpenSky header, Wingbits /usage,
-FR24 /usage, AeroAPI /account/usage).
+the bucket with the number the source itself reports (Wingbits /usage, FR24 /usage).
 
-The buckets live in memory for now; the database layer will persist them so a restart does
-not forget what was already spent.
+The buckets live in memory; ``app.storage.repo`` saves them after every job and loads them
+before the next, so a restart does not forget what was already spent.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from app.sources.http import QuotaExceeded
@@ -97,6 +96,18 @@ class Budget:
         bucket = self._bucket(source)
         if bucket is not None:
             bucket.used = max(bucket.used, used)
+
+    def pace(self, source: str) -> float:
+        """For a monthly bucket: 1.0 when spending is on track for the month; above 1 it is
+        ahead by that factor (the watch stretches its interval by it)."""
+        bucket = self._bucket(source)
+        if bucket is None or bucket.period != "month" or not bucket.limit:
+            return 1.0
+        now = self.clock()
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        nxt = (start + timedelta(days=32)).replace(day=1)
+        elapsed = max((now - start) / (nxt - start), 1 / 720)
+        return max(1.0, bucket.used / (bucket.limit * elapsed))
 
     def snapshot(self) -> dict[str, dict]:
         out = {}

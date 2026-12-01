@@ -16,16 +16,15 @@ On AWS the keys come from Parameter Store (`/gfdm/NAME`) and `.env` lives on the
 
 | Name | Source | Where to get it |
 | --- | --- | --- |
-| `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | OpenSky (positions, free) | opensky-network.org > Account > API client |
+| `FR24_API_TOKEN` | Flightradar24 API Explorer (list of flights, confirmation, closure) | fr24api.flightradar24.com > Key management |
 | `WINGBITS_API_KEY` | Wingbits (positions, free for station owners) | wingbits.com > Developers > API key |
-| `FR24_API_TOKEN` | Flightradar24 API Explorer (routes, confirmation, daily crosscheck) | fr24api.flightradar24.com > Key management |
-| `AEROAPI_KEY` | FlightAware AeroAPI (confirmation) | flightaware.com/aeroapi/portal > API Keys |
 
 ```bash
-scripts/keys.sh                 # which keys are stored (never prints a value)
+scripts/keys.sh                      # which keys are stored (never prints a value)
 scripts/keys.sh set FR24_API_TOKEN   # store or replace one key (typing is hidden)
-scripts/keys.sh import          # one time: move keys still written in .env to the Keychain
 ```
+
+Keys of sources no longer used (OpenSky, AeroAPI) can stay in the Keychain; nothing reads them.
 
 ## Settings (`.env`)
 
@@ -33,18 +32,17 @@ Only the lines you want to change; every setting has a default.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `RUN_MODE` | `simulator` | `live` to run against the real sources (start.sh requires it) |
+| `RUN_MODE` | `off` | `live` lets the worker call the sources (start.sh requires it) |
 | `MONITORED_AIRLINES` | `VLG` | ICAO codes, comma separated |
 | `LOG_LEVEL` | `INFO` | |
-| `OPENSKY_INTERVAL_SECONDS` | `120` | cycle interval |
-| `OPENSKY_BBOX` | empty (world) | `lamin,lomin,lamax,lomax` |
-| `WINGBITS_BBOX` | `27,-19,62,33` | area used only if OpenSky fails |
-| `SCOPE_MIN_ROUTES` | `10` | coverage scope: routes crossing a cell (B13) |
-| `SCOPE_MIN_FLIGHTS_PER_DAY` | `3` | coverage scope: flights seen per day in a cell (B13) |
-| `ROUTES_URL` | VRS routes file | daily routes file (a hint only, B11) |
+| `LISTING_EVERY_MINUTES` | `30` | FR24 list of flights (B19) |
+| `LISTING_LAG_MINUTES` | `10` | the list stops this far behind now |
+| `LISTING_BACKFILL_HOURS` | `3` | after a stop, the list never goes further back |
 | `FR24_DAILY_CREDIT_CAP` | `1900` | FR24 credits a day, all uses together (plan: 60,000 a month) |
-| `FR24_CAP_OVERRIDES` | empty | one-off cap for a UTC day: `2026-11-29:7300` |
-| `CROSSCHECK_HOUR_UTC` | `3` | when the daily crosscheck of the previous UTC day runs (B15) |
-| `CROSSCHECK_MAX_CREDITS` | `1500` | FR24 credits the crosscheck may spend in one run |
-| `CROSSCHECK_FIRST_DAY` | empty | UTC days before this one (YYYY-MM-DD) are not checked automatically; set by `cloud-start.sh` to the day after the first start (B18) |
-| `AEROAPI_MONTHLY_CAP_USD` | `4.50` | |
+| `FR24_CAP_OVERRIDES` | empty | one-off cap for a UTC day: `2026-12-01:3000` |
+| `SNAPSHOT_EVERY_MINUTES` | `15` | Wingbits look at the network (B20) |
+| `WATCH_EVERY_MINUTES` | `2` | Wingbits look at the watched flights (B20) |
+| `WATCH_CLEAR_MINUTES` | `45` | a watched flight with no clue and no alert for this long leaves the watch |
+| `WINGBITS_MONTHLY_REQUESTS` | `30000` | |
+| `CLOSURE_HOUR_UTC` | `10` | the previous UTC day is closed after this hour (B21) |
+| `CLOSURE_MAX_CREDITS` | `400` | FR24 credits one closure may spend |

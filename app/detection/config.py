@@ -28,3 +28,26 @@ class DetectionConfig:
 
     post_landing_window_minutes: int = 30
     stale_after_minutes: int = 180
+
+
+@dataclass(frozen=True)
+class ClueConfig:
+    """When a flight seen every 15 minutes deserves the 2-minute watch (B20). Provisional."""
+
+    max_gap_minutes: int = 40
+    """The previous position only counts if it is at most this old (two snapshots and a bit)."""
+    departure_nm: float = 40.0
+    """Closer than this to the origin: still departing, nothing is judged."""
+    receding_nm: float = 5.0
+    """Distance to the planned destination grew by at least this between two positions."""
+    off_track_deg: float = 60.0
+    """Track this far from the bearing to the destination..."""
+    off_track_min_nm: float = 60.0
+    """...while still this far from it (holdings and approaches turn a lot closer in)."""
+    low_ft: int = 10000
+    low_min_nm: float = 60.0
+    """Below ``low_ft`` while this far from the destination (and away from the origin)."""
+    holding_nm: float = 40.0
+    """Airborne within this of the destination in two snapshots in a row: holding or a go-around."""
+    min_gap_minutes: int = 10
+    """Two positions closer in time than this say little about where the flight is going."""

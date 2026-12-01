@@ -25,15 +25,13 @@ class Basis(StrEnum):
 
     INFERRED = "inferred"  # trajectory
     OBSERVED = "observed"  # aircraft seen on the ground there
-    PROVIDER = "provider"  # FR24 / AeroAPI said so
+    PROVIDER = "provider"  # FR24 said so
 
 
 class Closure(StrEnum):
     POST_LANDING = "post_landing_window_elapsed"
     STALE = "no_landing_reported"
     DISMISSED = "dismissed"
-    ROUTE_CORRECTED = "route_corrected"
-    """The planned route was wrong; checked with a provider, there was no diversion."""
 
 
 @dataclass(frozen=True)
@@ -46,7 +44,9 @@ class Evidence:
 
     @property
     def key(self) -> tuple:
-        return self.kind, self.airport_icao, self.source
+        """The same finding from the same source counts once (a Wingbits snapshot and a
+        Wingbits watch position are the same source)."""
+        return self.kind, self.airport_icao, (self.source or "").split("-")[0]
 
 
 @dataclass(frozen=True)

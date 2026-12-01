@@ -1,7 +1,7 @@
 import pytest
 
 from app.sources.http import AuthError
-from app.sources.wingbits import WingbitsClient, split_area
+from app.sources.wingbits import WingbitsClient
 
 ROW = {"h": "3443D1", "la": 41.3, "lo": 2.08, "f": "VLG24CL", "th": 270, "ab": 10000,
        "gs": 250, "og": False, "sq": "1000", "ra": "2026-11-29T11:59:50Z", "c": "A3"}  # fmt: skip
@@ -24,32 +24,17 @@ def test_usage_sets_limits_and_syncs_budget(api, budget):
     assert api.requests[0].headers["x-api-key"] == "key"
 
 
-def test_box_query(api, budget):
-    api.add("GET", "/v1/flights", [ROW])
-    states = client(api, budget).flights_box(41.3, 2.1, 300, 300)
-    assert api.params() == {"by": "box", "la": "41.3", "lo": "2.1", "w": "300", "h": "300",
-                            "unit": "nm"}  # fmt: skip
-    s = states[0]
-    assert s.icao24 == "3443d1" and s.callsign == "VLG24CL" and s.altitude_ft == 10000
-    assert budget.buckets["wingbits"].used == 1
-
-
-def test_split_area_respects_max_size():
-    boxes = split_area((27, -19, 62, 33), 300)
-    assert all(b["w"] <= 300 and b["h"] <= 300 for b in boxes)
-    assert len({b["alias"] for b in boxes}) == len(boxes)
-    assert len(boxes) > 1
-
-
-def test_flights_in_batches_and_dedupes(api, budget):
+def test_batch_is_one_request_per_80_areas(api, budget):
     older = {**ROW, "ra": "2026-11-29T11:58:00Z", "la": 41.0}
     api.add("POST", "/v1/flights", [{"alias": "r0c0", "data": [ROW]},
                                     {"alias": "r0c1", "data": [older]}])  # fmt: skip
-    c = client(api, budget)
-    c.max_area_nm = 2000
-    states = c.flights_in((40, 0, 42, 4))
-    assert len(states) == 1 and states[0].latitude == 41.3  # newest kept
-    assert isinstance(api.body(), list) and api.body()[0]["unit"] == "nm"
+    areas = [{"alias": f"r0c{i}", "by": "box", "la": 41, "lo": 2, "w": 150, "h": 150,
+              "unit": "nm"} for i in range(81)]  # fmt: skip
+    out = client(api, budget).flights_batch(areas)
+    assert len(api.requests) == 2 and len(api.body(0)) == 80 and len(api.body(1)) == 1
+    s = out["r0c0"][0]
+    assert s.icao24 == "3443d1" and s.callsign == "VLG24CL" and s.altitude_ft == 10000
+    assert budget.buckets["wingbits"].used == 2
 
 
 def test_flight_reads_autopilot_fields(api, budget):
@@ -68,33 +53,18 @@ def test_flight_no_longer_live(api, budget):
     assert client(api, budget).flight("3443d1") == (None, None)
 
 
-def test_search_and_path(api, budget):
-    api.add("GET", "/v1/flights/search", {"flight": ROW})
+def test_path_sorted_by_time(api, budget):
     api.add("GET", "/v1/flights/3443d1/path", {"flight": {"id": "3443d1", "name": "VLG24CL",
             "path": [{"latitude": 41.4, "longitude": 2.0, "altitude": 9000,
                       "timestamp": 1764417660},
                      {"latitude": 41.3, "longitude": 2.1, "altitude": 10000,
                       "timestamp": 1764417600}]}})  # fmt: skip
-    c = client(api, budget)
-    assert c.search("VY1234").callsign == "VLG24CL"
-    assert api.params() == {"query": "VY1234"}
-    track = c.path("3443d1")
-    assert [p.altitude_ft for p in track] == [10000, 9000]  # sorted by time
-
-
-def test_details_batch_and_404(api, budget):
-    api.add("POST", "/v1/flights/details", [
-        {"icao24": "3443d1", "details": {"icao24": "3443d1", "registration": "EC-MLD",
-                                         "typecode": "A320", "operatorIcao": "VLG"}},
-        {"icao24": "~800a08", "details": None}])  # fmt: skip
-    api.add("GET", "/v1/flights/details/abcdef", {"message": "not found"}, status=404)
-    c = client(api, budget)
-    out = c.details_batch(["3443d1", "~800a08"])
-    assert out["3443d1"].registration == "EC-MLD" and out["~800a08"] is None
-    assert c.details("abcdef") is None
+    track = client(api, budget).path("3443d1")
+    assert [p.altitude_ft for p in track] == [10000, 9000]
 
 
 def test_refused_key(api, budget):
-    api.add("GET", "/v1/flights", {"message": "bad key"}, status=401)
+    api.add("POST", "/v1/flights", {"message": "bad key"}, status=401)
     with pytest.raises(AuthError):
-        client(api, budget).flights_radius(41, 2, 50)
+        client(api, budget).flights_batch([{"alias": "a", "by": "radius", "la": 41, "lo": 2,
+                                            "rad": 50, "unit": "nm"}])  # fmt: skip

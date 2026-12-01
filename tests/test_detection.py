@@ -16,12 +16,12 @@ AIRPORTS = {
     "LERS": Airport("LERS", "REU", "Reus", 41.147, 1.167),
     "LEGE": Airport("LEGE", "GRO", "Girona", 41.901, 2.760),
 }
-BCN_MAD = Route("VLG1234", "routebook", AIRPORTS["LEBL"], AIRPORTS["LEMD"], flight_number="VLG1234")
-MAD_BCN = Route("VLG2001", "routebook", AIRPORTS["LEMD"], AIRPORTS["LEBL"], flight_number="VLG2001")
+BCN_MAD = Route("VLG1234", AIRPORTS["LEBL"], AIRPORTS["LEMD"], flight_number="VY1234")
+MAD_BCN = Route("VLG2001", AIRPORTS["LEMD"], AIRPORTS["LEBL"], flight_number="VY2001")
 
 
 def at(lat, lon, minute, on_ground=False, squawk="1000", alt=30000):
-    return AircraftState("opensky", "3443d1", "VLG1234", lat, lon, T0 + timedelta(minutes=minute),
+    return AircraftState("wingbits", "3443d1", "VLG1234", lat, lon, T0 + timedelta(minutes=minute),
                          on_ground, 0 if on_ground else alt, 0 if on_ground else 420, 0,
                          squawk=squawk)  # fmt: skip
 
@@ -172,11 +172,12 @@ def test_expire_after_three_hours_without_data():
 
 
 def test_provider_news_from_confirmation_result():
-    from app.flows.confirmation import ConfirmationResult, Signal, Suspect
+    from app.pipeline.confirm import ConfirmationResult, Signal, Suspect
 
-    r = ConfirmationResult(Suspect("VLG1", "LEMD"))
-    r.signals = [Signal("aeroapi", "diverted_flag", "LEVC", T0),
+    r = ConfirmationResult(Suspect("VLG1", "3a1b2c"))
+    r.signals = [Signal("wingbits", "emergency", None, T0, "general"),
+                 Signal("fr24", "diverted_to", "LEVC", T0),
                  Signal("fr24", "landed", "LEVC", T0 + timedelta(minutes=5))]  # fmt: skip
     n = ProviderNews.from_confirmation(r)
-    assert (n.diverted_to, n.diverted_source, n.landed_icao) == ("LEVC", "aeroapi", "LEVC")
+    assert (n.diverted_to, n.diverted_source, n.landed_icao) == ("LEVC", "fr24", "LEVC")
     assert ProviderNews.from_confirmation(None) == ProviderNews()

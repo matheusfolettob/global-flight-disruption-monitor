@@ -1,33 +1,31 @@
 # Data sources
 
-Checked on 2026-11-29. Only ADS-B sources give positions, and ADS-B never carries origin or
-destination, so routes and the diversion signal come from other sources.
+Checked on 2026-11-29 and 2026-12-01. ADS-B never carries origin or destination, so the route
+comes from FR24 and only the position from Wingbits.
 
-| Source | Gives | Cost and limits | Diversion signal |
+| Source | Gives | Cost and limits | Used for |
 | --- | --- | --- | --- |
-| OpenSky Network | live positions of every aircraft (`/states/all`) | free; 4,000 credits/day; whole world = 4 credits per call | no |
-| Wingbits Customer API | live positions by area (batch of areas in one call), search by callsign or IATA flight number, flight path, aircraft details incl. selected altitude/heading and emergency status | participant Starter plan: 30,000 requests/month, free for station owners | no |
-| Routes file (VRS standing data) | planned route per callsign (10,729 Vueling routes) | free public file, downloaded once a day | no |
-| Flightradar24 API (Explorer) | flight summary: origin, planned destination, actual destination, takeoff and landing. Used for the route check (B11), confirmation and the daily crosscheck (B15) | US$ 9/month, 60,000 credits; 10 requests/min; 20 results per response; summary light = 1 credit per live flight | indirect: `dest_icao_actual` differs from `dest_icao` |
-| FlightAware AeroAPI (Personal) | flight status incl. `diverted` | US$ 5 free/month; `/flights/{ident}` US$ 0.005; 10 result sets/min; no alerts on this tier | yes, but not always reliable |
+| Flightradar24 API (Explorer) | flight summary light: flight number, callsign, registration, hex, type, origin, planned and actual destination, first seen, takeoff, landing | US$ 9/month, 60,000 credits; 10 requests/min; 20 results per response; 1 credit per live flight, 2 per ended flight, 1 per empty answer | the list of flights (B19), confirmation, closure (B21) |
+| Wingbits Customer API | live positions in up to 80 boxes of 150 nm per request; one aircraft with autopilot selections and emergency status; track | participant Starter plan: 30,000 requests/month, 12/min, free for station owners | snapshot and watch (B20), confirmation |
 
 ## Not used
 
-- Flightradar24 live positions and tracks: 6 to 40 credits per flight, does not fit the plan.
-- AeroAPI push alerts: need the Standard tier (US$ 100/month minimum).
-- EUROCONTROL NM B2B: only for eligible organizations.
+- OpenSky: blocks AWS and other big clouds (2026-11-29: no answer in 20 s from EC2) and
+  missed flights. Client in the archive branch.
+- Routes file (VRS standing data): Vueling reuses callsigns; wrong routes. FR24 replaces it.
+- FlightAware AeroAPI: left for a later stage (B22); `diverted` flag not always reliable.
+- Flightradar24 live positions (6–8 credits per flight) and tracks (40): do not fit the plan.
+- EUROCONTROL NM B2B and DDR2: only for eligible organizations (B24).
 
 ## Docs
 
-- Wingbits: https://customer-api.wingbits.com/docs
-- OpenSky: https://openskynetwork.github.io/opensky-api/rest.html
 - Flightradar24: https://fr24api.flightradar24.com/docs
-- AeroAPI: https://www.flightaware.com/aeroapi/portal
+- Wingbits: https://customer-api.wingbits.com/docs
 
-## Coverage measured on 2026-11-29
+## Learned
 
-- Europe (Vueling): OpenSky sees most flights; Wingbits adds low-altitude aircraft.
-- Brazil: OpenSky nothing south of Vacaria; Wingbits fills the South and Southeast, little elsewhere.
-- Kazakhstan: neither network receives (QAZ351 never seen); FR24 sees it.
-- FR24's `dest_icao_actual` is filled at landing, not while a return is happening (QAZ351):
-  good for the crosscheck, not for live detection.
+- FR24's `dest_icao_actual` is often filled only at landing (QAZ351 on 2026-11-29); sometimes
+  earlier (VY3001). Good for confirmation and the closure, not for catching a return live.
+- Wingbits: a batch of areas counts as one request; 80 boxes accepted, 100 refused; 150 nm per
+  box on the participant plan.
+- Coverage: Europe is well received; Brazil and Kazakhstan are not (why scope is Vueling).
