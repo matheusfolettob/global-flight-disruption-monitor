@@ -22,7 +22,7 @@ from app.detection.geo import destination as move
 from app.detection.models import State
 from app.pipeline.assess import assess
 from app.pipeline.context import Context
-from app.pipeline.snapshot import arrival
+from app.pipeline.snapshot import observe
 from app.sources.http import SourceError
 from app.sources.models import AircraftState
 from app.sources.wingbits import AREAS_PER_BATCH
@@ -93,8 +93,7 @@ def run(ctx: Context, session: Session, run: RunRow, now: datetime, errors: dict
             previous = lasts.get(fid)
             if repo.add_positions(session, fid, [state], "watch", run.id):
                 stats["seen"] += 1
-                if f.arrived_at is None and (icao := arrival(f, previous, state, ctx)):
-                    f.arrived_icao, f.arrived_at = icao, state.observed_at
+                observe(f, previous, state, ctx)
         result = assess(ctx, session, f, now, run.id, errors)
         stats["confirmations"] += result.confirmed
         stats["events_changed"] += result.changed

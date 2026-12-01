@@ -37,11 +37,13 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
     FR24 only where the chain breaks; detected / late / missed / false alarm (B21).
 - **Dashboard** (`app/web/`, D3 map, dark theme): Live, History (alerts + watches), Coverage
   (per route), Crosscheck (the daily closure).
-- **Database**: fresh schema, migration 0001, Docker volume `pipeline` (B23). The OpenSky-era
+- **Running on AWS since 2026-12-01 22:27 UTC.** First listing: 56 flights; first snapshot:
+  19 of 21 expected airborne seen, 0 unlisted. B25 fixed the listing's empty-window bug.
+- **Database**: fresh schema, migrations 0001–0002, Docker volume `pipeline` (B23). The OpenSky-era
   volume `data` is untouched.
 - **AWS** (B18, `docs/cloud-aws.md`): same compose on one EC2 `t4g.small`, keys in Parameter
-  Store `/gfdm/*`, Caddy with HTTPS and a password. Stopped since 2026-11-29 (OpenSky did not
-  answer from AWS; no longer needed). Only one place runs at a time: the Mac or AWS.
+  Store `/gfdm/*`, Caddy with HTTPS and a password. FR24 and Wingbits answer from there. Only
+  one place runs at a time: the Mac or AWS.
 - **Budget** (estimates, check `runs.spent` after the first days):
   - FR24 Explorer: 60,000 credits a month, daily cap 1,900; expected ~850 a day.
   - Wingbits: 30,000 requests a month; expected ~470 a day; the watch slows down if the
@@ -51,7 +53,6 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
 
 - First real days: Wingbits coverage of the FR24 list (Coverage tab), `unlisted` counts, cost
   per job, how many flights the chain settles for free, clues that were noise.
-- FR24 from AWS: never called from there yet.
 - Next: a daily EUROCONTROL count per operator as a double-check of the list (find a
   machine-readable source first), then METAR (phase 2, B24).
 
@@ -59,6 +60,6 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
 
 `app/sources` (FR24 and Wingbits clients, HTTP, budget), `app/pipeline` (listing, snapshot,
 watch, closure, confirm, assess, expected, coverage, grid), `app/detection` (clues, engine),
-`app/storage` (tables, repo, airports), `app/worker.py`, `app/web`, `migrations/` (0001),
+`app/storage` (tables, repo, airports), `app/worker.py`, `app/web`, `migrations/` (0001–0002),
 `tests/` (no real API; `test_pipeline.py` runs the four jobs end to end), `scripts/` (start,
 stop, logs, keys, check, cloud-start), `deploy/aws/`, `docs/`.

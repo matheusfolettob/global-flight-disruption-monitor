@@ -59,7 +59,8 @@ def upsert_summaries(
         f = known.get(r.fr24_id)
         if f is None:
             first_seen = r.first_seen or r.takeoff_at or now
-            f = FlightRow(fr24_id=r.fr24_id, airline_icao=airline, first_seen=first_seen,
+            f = FlightRow(fr24_id=r.fr24_id, airline_icao=r.operating_as or airline,
+                          first_seen=first_seen,
                           service_date=first_seen.date(), listed_at=now)  # fmt: skip
             session.add(f)
             known[r.fr24_id] = f
@@ -349,15 +350,19 @@ def last_run(session: Session, job: str, ok_only: bool = False) -> RunRow | None
 
 
 def listing_cursor(session: Session) -> datetime | None:
-    """Where the last successful listing stopped (the next one starts there)."""
-    for row in session.scalars(
-        select(RunRow).where(RunRow.job == "listing", RunRow.ok.is_(True))
-        .order_by(RunRow.started_at.desc()).limit(20)
-    ):  # fmt: skip
-        until = (row.stats or {}).get("until")
-        if until:
-            return datetime.fromisoformat(until)
-    return None
+    """Where the list is complete up to: the furthest window end a listing got through, even
+    one that failed halfway (it stores the end of its last good window)."""
+    ends = [
+        datetime.fromisoformat(u)
+        for row in session.scalars(
+            select(RunRow)
+            .where(RunRow.job == "listing")
+            .order_by(RunRow.started_at.desc())
+            .limit(20)
+        )  # fmt: skip
+        if (u := (row.stats or {}).get("until"))
+    ]
+    return max(ends, default=None)
 
 
 def first_run_at(session: Session, job: str) -> datetime | None:

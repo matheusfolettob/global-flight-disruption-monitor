@@ -90,14 +90,16 @@ def test_watch_opens_once_and_ends(session):
     assert repo.active_watches(session) == []
 
 
-def test_listing_cursor_comes_from_the_last_good_listing(session):
+def test_listing_cursor_keeps_the_progress_of_a_failed_listing(session):
     assert repo.listing_cursor(session) is None
     good = repo.start_run(session, "listing", T0)
     good.stats = {"until": (T0 - timedelta(minutes=10)).isoformat()}
-    bad = repo.start_run(session, "listing", T0 + timedelta(minutes=30))
-    bad.ok, bad.stats = False, {"until": T0.isoformat()}
+    halfway = repo.start_run(session, "listing", T0 + timedelta(minutes=30))
+    halfway.ok, halfway.stats = False, {"until": (T0 + timedelta(minutes=5)).isoformat()}
+    crashed = repo.start_run(session, "listing", T0 + timedelta(minutes=60))
+    crashed.ok, crashed.stats = False, {}
     session.flush()
-    assert repo.listing_cursor(session) == T0 - timedelta(minutes=10)
+    assert repo.listing_cursor(session) == T0 + timedelta(minutes=5)
 
 
 def test_prune_keeps_flights_with_events(session):

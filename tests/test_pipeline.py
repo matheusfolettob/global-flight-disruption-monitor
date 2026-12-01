@@ -65,6 +65,8 @@ class World:
 
     def __init__(self):
         self.listing: list[dict] = []  # what FR24 lists for operating_as=VLG
+        self.hidden: list[dict] = []  # flights FR24 knows but leaves out of operating_as
+        self.fail_windows: set[str] = set()  # flight_datetime_from values that answer 500
         self.by_id: dict[str, dict] = {}  # what FR24 says about a flight looked up by id
         self.aircraft: list[dict] = []  # what Wingbits sees now (any area)
         self.calls: list[str] = []
@@ -72,9 +74,18 @@ class World:
     def handler(self, request: httpx.Request) -> httpx.Response:
         path, params = request.url.path, dict(request.url.params)
         self.calls.append(f"{request.method} {path}")
-        if path == "/api/flight-summary/light" and "operating_as" in params:
+        if path == "/api/flight-summary/light" and "flight_datetime_from" in params:
             a, b = params["flight_datetime_from"], params["flight_datetime_to"]
-            rows = [r for r in self.listing if a <= r["first_seen"][:19] < b]
+            if b <= a:  # what FR24 answered on 2026-12-01
+                return httpx.Response(400, json={"message": "Validation failed"})
+            if a in self.fail_windows:
+                return httpx.Response(500, json={"message": "oops"})
+            if "callsigns" in params:
+                wanted = params["callsigns"].split(",")
+                rows = [r for r in self.listing + self.hidden if r["callsign"] in wanted]
+            else:
+                rows = self.listing
+            rows = [r for r in rows if a <= r["first_seen"][:19] < b]
             return httpx.Response(200, json={"data": rows})
         if path == "/api/flight-summary/light":
             ids = params["flight_ids"].split(",")
@@ -251,3 +262,85 @@ def test_closure_waits_for_the_morning_and_a_fully_watched_day(world):
         assert closure.due_day(s, w.ctx, T0 + timedelta(days=2)) == (T0 + timedelta(days=1)).date()
         # stopped on the 1st: on the 2nd the 30th (oldest pending) comes first
         assert closure.due_day(s, w.ctx, T0 + timedelta(days=3)) == (T0 + timedelta(days=1)).date()
+
+
+def test_listing_never_sends_an_empty_window(world):
+    """2026-12-01: a listing 30 min + a few ms after the last left a sub-second window and
+    FR24 answered 400; the whole listing failed and asked again for what it had paid."""
+    w = world
+    run(w, "listing", T0 + timedelta(seconds=36, microseconds=12000))
+    stats = run(w, "listing", T0 + timedelta(minutes=30, seconds=36, microseconds=512000))
+    with db.session_scope() as s:
+        assert repo.last_run(s, "listing").ok
+    assert stats["until"] == (T0 + timedelta(minutes=20)).isoformat()  # whole minutes
+
+
+def test_a_failed_window_keeps_the_progress_before_it(world):
+    w = world
+    w.listing = [fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL",
+                          T0 - timedelta(minutes=55))]  # fmt: skip
+    run(w, "listing", T0 - timedelta(hours=3))  # the list is complete up to 06:50
+    w.fail_windows = {"2026-11-29T09:20:00"}
+    stats = run(w, "listing", T0 + timedelta(minutes=30))  # windows from 06:50 to 10:20
+    assert stats["until"] == "2026-11-29T09:20:00+00:00" and stats["listed"] == 1
+    w.fail_windows = set()
+    w.calls.clear()
+    stats = run(w, "listing", T0 + timedelta(minutes=60))
+    assert stats["since"] == "2026-11-29T09:20:00+00:00"  # starts at the failed window
+    assert len(w.calls) == 6  # 09:20 to 10:50 in quarter-hours, nothing asked twice
+
+
+def test_a_flight_first_seen_long_before_takeoff_is_still_looked_for(world):
+    w = world
+    w.listing = [
+        fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL", T0 - timedelta(hours=2))
+    ]  # transponder on at the gate 2 h ago
+    run(w, "listing", T0)
+    w.aircraft = [wb_row("3443d1", "VLG2001", 40.9, -2.0, T0, heading=60)]
+    stats = run(w, "snapshot", T0)
+    assert stats["looking_for"] == 1 and stats["seen"] == 1
+    with db.session_scope() as s:
+        f = s.scalar(select(FlightRow))
+        assert repo.utc(f.departed_at) == T0  # Wingbits saw the takeoff FR24 did not give
+
+
+def test_an_aircraft_missing_from_the_list_is_looked_up_once(world):
+    w = world
+    w.listing = [
+        fr24_row(
+            "z1",
+            "VY2001",
+            "EC-MLD",
+            "3443D1",
+            "LEMD",
+            "LEBL",
+            T0 - timedelta(minutes=50),
+            takeoff=T0 - timedelta(minutes=35),
+        )
+    ]
+    w.hidden = [
+        fr24_row(
+            "h1",
+            "VY7001",
+            "EC-HID",
+            "4CA123",
+            "LEBL",
+            "EHAM",
+            T0 - timedelta(minutes=40),
+            takeoff=T0 - timedelta(minutes=30),
+        )
+    ]
+    run(w, "listing", T0)
+    w.aircraft = [wb_row("3443d1", "VLG2001", 41.0, -1.5, T0),
+                  wb_row("4ca123", "VLG7001", 42.5, 2.5, T0, heading=10)]  # fmt: skip
+    first = run(w, "snapshot", T0)
+    assert first["unlisted"] == ["VLG7001"] and "unlisted_looked_up" not in first
+    run(w, "listing", T0 + timedelta(minutes=30))  # covers the moment it was first seen
+    w.aircraft = [wb_row("3443d1", "VLG2001", 41.2, 0.0, T0 + timedelta(minutes=15)),
+                  wb_row("4ca123", "VLG7001", 44.0, 3.0, T0 + timedelta(minutes=15),
+                         heading=10)]  # fmt: skip
+    second = run(w, "snapshot", T0 + timedelta(minutes=15))
+    assert second["unlisted_looked_up"] == 1 and second["unlisted_added"] == 1
+    assert second["unlisted"] == [] and second["seen"] == 2
+    third = run(w, "snapshot", T0 + timedelta(minutes=30))
+    assert "unlisted_looked_up" not in third  # in the list now: never asked again

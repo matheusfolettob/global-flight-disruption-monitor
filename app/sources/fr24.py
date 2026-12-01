@@ -7,8 +7,11 @@ Calls
 - ``GET /api/flight-summary/light``: origin, planned destination (``dest_icao``), actual
   destination (``dest_icao_actual``, "if diverted"), takeoff, landing, ``flight_ended``.
   Filters used: ``operating_as`` (an airline's ICAO code) with ``flight_datetime_from``/``to``
-  for the list (the window is matched against ``first_seen``), and ``flight_ids`` (up to 15)
-  to look at given flights again (confirmation, closure).
+  for the list (the window is matched against ``first_seen``); ``callsigns`` (up to 15, with a
+  window) for an aircraft Wingbits sees that the list missed; ``flight_ids`` (up to 15, no
+  window) to look at given flights again (confirmation, closure).
+  ``flight_datetime_to`` must be later than ``flight_datetime_from`` at second precision, or
+  the call answers 400 (2026-12-01): windows are whole seconds and never shorter than 1 min.
 - ``GET /api/usage?period=24h|7d|30d|1y``: credits spent per endpoint. No credit cost.
 
 Cost: summary light = 1 credit per live flight, 2 per ended flight; an empty answer costs 1.
@@ -31,7 +34,8 @@ MAX_VALUES_PER_QUERY = 15
 REQUESTS_PER_MINUTE = 10
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 PAGE = 20  # results per response on Explorer
-MIN_WINDOW = timedelta(minutes=5)
+MIN_WINDOW = timedelta(minutes=5)  # a full window is halved down to this
+SHORTEST = timedelta(minutes=1)  # a leftover shorter than this joins the window before it
 
 
 def summary_cost(rows: list[dict]) -> int:
@@ -58,6 +62,26 @@ def summary_from(r: dict) -> FlightSummary:
         last_seen=parse_time(r.get("last_seen")),
         ended=bool(r.get("flight_ended")),
     )
+
+
+def whole_seconds(t: datetime) -> datetime:
+    return t.replace(microsecond=0)
+
+
+def windows(since: datetime, until: datetime, size: timedelta) -> list[tuple[datetime, datetime]]:
+    """``since``-``until`` cut into windows of ``size``, in whole seconds; a leftover shorter
+    than a minute joins the window before it, so FR24 never gets an empty window."""
+    since, until = whole_seconds(since), whole_seconds(until)
+    out: list[tuple[datetime, datetime]] = []
+    t = since
+    while t < until:
+        end = min(t + size, until)
+        if out and end - t < SHORTEST:
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((t, end))
+        t = end
+    return out
 
 
 class FR24Client:
@@ -96,6 +120,17 @@ class FR24Client:
             "flight_datetime_to": until.astimezone(UTC).strftime(TIME_FORMAT),
         }
 
+    def summaries_by_callsigns(
+        self, callsigns: list[str], since: datetime, until: datetime
+    ) -> list[FlightSummary]:
+        """Flights with these callsigns first seen in the window, 15 callsigns per request."""
+        out: list[FlightSummary] = []
+        for i in range(0, len(callsigns), MAX_VALUES_PER_QUERY):
+            chunk = callsigns[i : i + MAX_VALUES_PER_QUERY]
+            params = {"callsigns": ",".join(chunk), **self._window(since, until)}
+            out += self._summaries(params, worst_case=2 * PAGE)
+        return out
+
     def summaries_by_ids(self, fr24_ids: list[str]) -> list[FlightSummary]:
         """Given flights again, 15 per request (1 credit per live flight, 2 per ended)."""
         out: list[FlightSummary] = []
@@ -119,11 +154,7 @@ class FR24Client:
         flight belongs to one window only. An empty window still costs 1 credit.
         """
         found: dict[str, FlightSummary] = {}
-        todo = []
-        t = since
-        while t < until:
-            todo.append((t, min(t + window, until)))
-            t += window
+        todo = windows(since, until, window)
         while todo:
             a, b = todo.pop(0)
             params = {"operating_as": airline.upper(), **self._window(a, b)}
