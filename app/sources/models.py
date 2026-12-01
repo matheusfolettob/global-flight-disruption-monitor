@@ -39,16 +39,12 @@ class Airport:
 
 @dataclass(frozen=True)
 class Route:
-    """Planned route of a flight, looked up once by callsign."""
+    """Planned route of a flight, from the FR24 list."""
 
     callsign: str
-    source: str  # "routebook" or "fr24"
     origin: Airport
     destination: Airport
-    stops: tuple[Airport, ...] = ()
-    airline_icao: str | None = None
-    flight_number: str | None = None  # e.g. "VY1234" when the source gives it
-    plausible: bool | None = None
+    flight_number: str | None = None  # e.g. "VY1234"
     fr24_id: str | None = None
 
 
@@ -82,25 +78,6 @@ class FlightSummary:
 
 
 @dataclass(frozen=True)
-class AeroFlight:
-    """FlightAware AeroAPI flight."""
-
-    fa_flight_id: str
-    ident: str
-    ident_icao: str | None
-    ident_iata: str | None
-    registration: str | None
-    origin_icao: str | None
-    destination_icao: str | None
-    diverted: bool
-    cancelled: bool
-    status: str | None
-    actual_off: datetime | None
-    actual_on: datetime | None
-    scheduled_out: datetime | None
-
-
-@dataclass(frozen=True)
 class TrackPoint:
     source: str
     observed_at: datetime
@@ -109,17 +86,6 @@ class TrackPoint:
     altitude_ft: int | None = None
     ground_speed_kt: int | None = None
     heading_deg: int | None = None
-
-
-@dataclass(frozen=True)
-class AircraftDetails:
-    icao24: str
-    registration: str | None
-    type_code: str | None
-    model: str | None
-    operator: str | None
-    operator_icao: str | None
-    operator_iata: str | None
 
 
 @dataclass(frozen=True)

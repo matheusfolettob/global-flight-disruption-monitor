@@ -9,14 +9,14 @@ flowchart LR
     subgraph AWS["AWS account (us-east-2)"]
         PS[(Parameter Store<br/>/gfdm/* keys, SecureString)]
         subgraph EC2["EC2 t4g.small · Ubuntu 24.04 · role gfdm-ec2"]
-            SVC[systemd gfdm<br/>scripts/cloud-start.sh] --> C[docker compose<br/>db · migrate · worker · crosscheck · web]
+            SVC[systemd gfdm<br/>scripts/cloud-start.sh] --> C[docker compose<br/>db · migrate · worker · web]
             CAD[caddy<br/>HTTPS + password] --> C
         end
         SG{{Security group gfdm-web<br/>only 80 and 443 in}}
     end
     PS -- IAM role reads at start --> SVC
     U[Browser, anywhere] -- https://IP.sslip.io --> SG --> CAD
-    C -- APIs --> X[OpenSky · Wingbits · FR24 · AeroAPI]
+    C -- APIs --> X[FR24 · Wingbits]
 ```
 
 | Piece | AWS service | Why |
@@ -52,9 +52,9 @@ Terminated: nothing.
    the scripts read the region from the instance, so nothing in the code names it.
 3. **Keys.** Systems Manager → Parameter Store → Create parameter, once per name, type
    `SecureString`, default KMS key:
-   `/gfdm/OPENSKY_CLIENT_ID`, `/gfdm/OPENSKY_CLIENT_SECRET`, `/gfdm/WINGBITS_API_KEY`,
-   `/gfdm/FR24_API_TOKEN`, `/gfdm/AEROAPI_KEY` and `/gfdm/DASHBOARD_PASSWORD` (the dashboard
-   password). Optional: `/gfdm/DASHBOARD_USER` (default `gfdm`), `/gfdm/GFDM_DOMAIN` (your own
+   `/gfdm/FR24_API_TOKEN`, `/gfdm/WINGBITS_API_KEY` and `/gfdm/DASHBOARD_PASSWORD` (the
+   dashboard password). Parameters of sources no longer used (`/gfdm/OPENSKY_*`,
+   `/gfdm/AEROAPI_KEY`) can stay; nothing reads them. Optional: `/gfdm/DASHBOARD_USER` (default `gfdm`), `/gfdm/GFDM_DOMAIN` (your own
    domain instead of sslip.io).
 4. **Role.** IAM → Roles → Create role → AWS service, EC2 → add `AmazonSSMManagedInstanceCore`
    (Session Manager) → name `gfdm-ec2` → create. Open it → Add permissions → Create inline
@@ -69,11 +69,15 @@ Terminated: nothing.
      `deploy/aws/user-data.sh`.
 6. **Open it.** After ~5 minutes: the instance's public IPv4, say `3.91.10.20`, gives
    `https://3-91-10-20.sslip.io`; user `gfdm`, the password from step 3.
-7. **Stop the Mac** (`scripts/stop.sh`). Two monitors spend OpenSky, Wingbits and FR24 twice:
-   OpenSky alone would pass its 4,000 daily credits.
+7. **Stop the Mac** (`scripts/stop.sh`). Two monitors would spend FR24 and Wingbits twice.
 
-The cloud database starts empty: coverage cells are learned again (3 agreeing tests each, on
-the normal Wingbits budget). The Mac's data stays on the Mac.
+The cloud database starts empty; the Mac's data stays on the Mac. The first listing goes 3 h
+back (B19), and the first full UTC day is the first one closed (B21).
+
+Why AWS works now: the OpenSky baseline (2026-11-29) could not run here, because OpenSky does
+not answer AWS addresses. Wingbits answered from this machine on 2026-11-29. FR24 has not been
+called from AWS yet: after the first start, the footer's FR24 line and the first listing in
+`scripts/logs.sh` show whether it answers.
 
 ## Every day
 
@@ -82,16 +86,17 @@ Shell: EC2 → instance `gfdm` → Connect → Session Manager → Connect, then
 
 | What | Command on the machine |
 | --- | --- |
-| Follow the cycle | `scripts/logs.sh` |
+| Follow the worker | `scripts/logs.sh` |
 | Pull a merged PR, rebuild, restart | `systemctl restart gfdm` |
 | What the last start said | `journalctl -u gfdm -n 50` |
 | Status of the services | `docker compose ps` |
-| Check one day against FR24 now (asks first) | `docker compose exec crosscheck python -m app.crosscheck --day 2026-11-30` |
+| Close one day now (asks before spending) | `docker compose exec worker python -m app.pipeline.closure --day 2026-12-02` |
 | Change a setting | edit `/opt/gfdm/.env`, then `systemctl restart gfdm` |
 | Change a key | Parameter Store, then `systemctl restart gfdm` |
 
-The crosscheck skips the first, partly watched, UTC day: `.env` is created with
-`CROSSCHECK_FIRST_DAY` = the day after the machine first started.
+The closure skips the first, partly watched, UTC day on its own (it starts with the first day
+that began after the worker's first listing). A `CROSSCHECK_FIRST_DAY` line left in `.env` by
+the previous version is ignored.
 
 Stopping and starting the instance gives it a new public IP, so a new sslip.io address
 (`journalctl -u gfdm` prints it). For a fixed address: EC2 → Elastic IPs → allocate and

@@ -1,4 +1,4 @@
-"""Flightradar24 API (Explorer plan) — flight summary only.
+"""Flightradar24 API (Explorer plan): the list of flights, from flight summary light (B19).
 
 Docs: https://fr24api.flightradar24.com/docs
 Auth: ``Authorization: Bearer <token>`` and ``Accept-Version: v1``.
@@ -6,10 +6,9 @@ Auth: ``Authorization: Bearer <token>`` and ``Accept-Version: v1``.
 Calls
 - ``GET /api/flight-summary/light``: origin, planned destination (``dest_icao``), actual
   destination (``dest_icao_actual``, "if diverted"), takeoff, landing, ``flight_ended``.
-  Filters used: ``flight_ids``, ``callsigns`` or ``flights`` (up to 15 values each), and
-  ``operating_as`` (an airline's ICAO code) for the daily crosscheck.
-  ``flight_datetime_from``/``to`` are required unless ``flight_ids`` is given; the window is
-  matched against ``first_seen``.
+  Filters used: ``operating_as`` (an airline's ICAO code) with ``flight_datetime_from``/``to``
+  for the list (the window is matched against ``first_seen``), and ``flight_ids`` (up to 15)
+  to look at given flights again (confirmation, closure).
 - ``GET /api/usage?period=24h|7d|30d|1y``: credits spent per endpoint. No credit cost.
 
 Cost: summary light = 1 credit per live flight, 2 per ended flight; an empty answer costs 1.
@@ -30,7 +29,6 @@ SOURCE = "fr24"
 BASE_URL = "https://fr24api.flightradar24.com"
 MAX_VALUES_PER_QUERY = 15
 REQUESTS_PER_MINUTE = 10
-DEFAULT_WINDOW = timedelta(hours=12)
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 PAGE = 20  # results per response on Explorer
 MIN_WINDOW = timedelta(minutes=5)
@@ -92,40 +90,19 @@ class FR24Client:
         self.budget.charge(SOURCE, summary_cost(rows))
         return [summary_from(r) for r in rows if r.get("fr24_id")]
 
-    def _window(self, since: datetime | None, until: datetime | None) -> dict:
-        until = until or self.clock()
-        since = since or until - DEFAULT_WINDOW
+    def _window(self, since: datetime, until: datetime) -> dict:
         return {
             "flight_datetime_from": since.astimezone(UTC).strftime(TIME_FORMAT),
             "flight_datetime_to": until.astimezone(UTC).strftime(TIME_FORMAT),
         }
 
-    def _by_list(
-        self, name: str, values: list[str], since: datetime | None, until: datetime | None
-    ) -> list[FlightSummary]:
-        out: list[FlightSummary] = []
-        for i in range(0, len(values), MAX_VALUES_PER_QUERY):
-            chunk = values[i : i + MAX_VALUES_PER_QUERY]
-            params = {name: ",".join(chunk)}
-            if name != "flight_ids":
-                params.update(self._window(since, until))
-            out += self._summaries(params, worst_case=2 * len(chunk))
-        return out
-
     def summaries_by_ids(self, fr24_ids: list[str]) -> list[FlightSummary]:
-        return self._by_list("flight_ids", fr24_ids, None, None)
-
-    def summaries_by_callsigns(
-        self, callsigns: list[str], since: datetime | None = None, until: datetime | None = None
-    ) -> list[FlightSummary]:
-        """Default window: the last 12 hours (matched on first_seen)."""
-        return self._by_list("callsigns", callsigns, since, until)
-
-    def summaries_by_flights(
-        self, flights: list[str], since: datetime | None = None, until: datetime | None = None
-    ) -> list[FlightSummary]:
-        """Flight numbers, e.g. VY1234."""
-        return self._by_list("flights", flights, since, until)
+        """Given flights again, 15 per request (1 credit per live flight, 2 per ended)."""
+        out: list[FlightSummary] = []
+        for i in range(0, len(fr24_ids), MAX_VALUES_PER_QUERY):
+            chunk = fr24_ids[i : i + MAX_VALUES_PER_QUERY]
+            out += self._summaries({"flight_ids": ",".join(chunk)}, worst_case=2 * len(chunk))
+        return out
 
     def summaries_by_operator(
         self,
@@ -157,13 +134,6 @@ class FR24Client:
                 mid = a + (b - a) / 2
                 todo[:0] = [(a, mid), (mid, b)]
         return list(found.values())
-
-    def latest_by_callsign(self, callsign: str) -> FlightSummary | None:
-        """The most recent flight with this callsign in the last 12 hours."""
-        rows = self.summaries_by_callsigns([callsign])
-        rows = [r for r in rows if r.callsign == callsign.upper()] or rows
-        return max(rows, key=lambda r: r.first_seen or datetime.min.replace(tzinfo=UTC),
-                   default=None)  # fmt: skip
 
     def usage(self, period: str = "24h") -> SourceUsage:
         if period not in {"24h", "7d", "30d", "1y"}:

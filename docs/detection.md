@@ -1,7 +1,28 @@
 # Detection
 
-Code: `app/detection/`. Pure functions: no network, no database. The cycle calls
-`engine.evaluate` once per flight on every new position and stores the result.
+Code: `app/detection/`. Pure functions: no network, no database. Two steps (B20):
+
+1. **Clues** (`clues.find`) on the 15-minute snapshot: does the flight deserve the 2-minute
+   watch? Never an alert by itself.
+2. **Engine** (`engine.evaluate`) on every flight the snapshot or the watch saw: with a
+   position every 2 minutes it can judge the trajectory. The jobs store the result.
+
+## Clues (snapshot → watch)
+
+The latest position is compared with the previous one (10 to 40 minutes older) and the
+planned route. Nothing is judged within 40 nm of the origin (departure).
+
+| Clue | When |
+| --- | --- |
+| `emergency` | squawk 7700, 7600 or 7500 |
+| `low` | below 10,000 ft and more than 60 nm from the destination |
+| `receding` | at least 5 nm farther from the destination than at the previous position |
+| `off_track` | track at least 60° away from the bearing to the destination, more than 60 nm from it |
+| `holding` | airborne within 40 nm of the destination in two snapshots in a row |
+
+Thresholds: `ClueConfig` in `app/detection/config.py`. Tests: `tests/test_clues.py`.
+
+## Engine
 
 ```mermaid
 flowchart TD
@@ -24,7 +45,7 @@ flowchart TD
 
 | Rule | Result |
 | --- | --- |
-| FR24 actual destination, AeroAPI `diverted` or AeroAPI destination differs from the planned one | **Confirmed**, basis `provider`, confidence 1.0 |
+| FR24 actual destination differs from the planned one | **Confirmed**, basis `provider`, confidence 1.0 |
 | Latest position on the ground within 3 nm of another airport | **Confirmed**, basis `observed`, confidence 0.95; no landing time (only a provider gives it) |
 | Distance to the planned destination grows at every point of the last 8 minutes (at least 4 points, at least 4 nm in total) and an airport within 200 nm is within 35° of the track | **Possible**, basis `inferred`, confidence 0.5 to 0.85 |
 | A provider reports the landing away from the planned destination | **Landed**, airport and time from the provider |
@@ -43,7 +64,8 @@ The candidate airport is the origin → the event is a **return to origin**.
 - Departures are ignored while the aircraft is within 40 nm of its origin and moving away from
   it; an aircraft waiting at the gate is never a return to origin.
 - `Decision.ask_providers` says when a confirmation call is worth making: an open event no
-  provider confirmed yet, or an emergency squawk. The cycle decides how often.
+  provider confirmed yet, or an emergency squawk. The jobs ask at most every 10 minutes per
+  flight (FR24 by id + Wingbits autopilot).
 
 Confidence bands on screen: below 0.6 low, 0.6 to 0.8 medium, 0.8 or more high.
 

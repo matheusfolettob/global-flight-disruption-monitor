@@ -1,4 +1,4 @@
-"""Every read and write the cycle and the dashboard need. Works on Postgres and SQLite."""
+"""Every read and write the jobs and the dashboard need. Works on Postgres and SQLite."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -7,20 +7,19 @@ from sqlalchemy.orm import Session
 
 from app.detection.models import Basis, Closure, Event, Evidence, Kind, State
 from app.sources.budget import Budget
-from app.sources.models import AircraftState, Airport, Route
-from app.sources.routebook import RouteBook, RouteRow
+from app.sources.models import AircraftState, Airport, FlightSummary, Route
 from app.storage.tables import (
     AirportRow,
-    CellFlightRow,
-    CellHourRow,
-    CellRow,
-    CellStatusRow,
     EventRow,
     FlightRow,
     PositionRow,
-    RouteRowTable,
+    RunRow,
     SourceUsageRow,
+    WatchRow,
 )
+
+LIVE_KINDS = ("snapshot", "watch")
+"""Positions the detection may use. ``path`` (fetched afterwards) is only drawn on the map."""
 
 
 def utc(dt: datetime | None) -> datetime | None:
@@ -38,180 +37,182 @@ def airports(session: Session) -> dict[str, Airport]:
     return {r.icao: Airport(r.icao, r.iata, r.name, r.latitude, r.longitude) for r in rows}
 
 
-# --- route book ---------------------------------------------------------------------------
+# --- flights (B19) -----------------------------------------------------------------------
 
 
-def route_book(session: Session) -> RouteBook:
-    rows = {
-        r.callsign: RouteRow(
-            r.callsign, r.airline_icao, r.number, tuple(r.airport_codes.split("-"))
+def upsert_summaries(
+    session: Session, rows: list[FlightSummary], airline: str, now: datetime
+) -> int:
+    """Store the FR24 list: new flights are added, known ones get FR24's newer facts.
+
+    Returns how many flights are new."""
+    if not rows:
+        return 0
+    known = {
+        f.fr24_id: f
+        for f in session.scalars(
+            select(FlightRow).where(FlightRow.fr24_id.in_([r.fr24_id for r in rows]))
         )
-        for r in session.scalars(select(RouteRowTable))
     }
-    return RouteBook(rows, airports(session))
-
-
-def routes_loaded_at(session: Session) -> datetime | None:
-    return utc(session.scalar(select(func.max(RouteRowTable.loaded_at))))
-
-
-# --- flights -----------------------------------------------------------------------------
-
-
-def flight_for(session: Session, callsign: str, seen_at: datetime) -> FlightRow | None:
-    return session.scalar(
-        select(FlightRow).where(
-            FlightRow.callsign == callsign, FlightRow.service_date == seen_at.date()
-        )
-    )
-
-
-def upsert_flight(session: Session, state: AircraftState, route: Route | None) -> FlightRow:
-    """The flight of this callsign today; created on first sight, route filled once."""
-    row = flight_for(session, state.callsign, state.observed_at)
-    if row is None:
-        row = FlightRow(
-            callsign=state.callsign,
-            service_date=state.observed_at.date(),
-            first_seen=state.observed_at,
-            last_seen=state.observed_at,
-        )
-        session.add(row)
-    row.icao24 = row.icao24 or state.icao24
-    if utc(row.last_seen) < state.observed_at:
-        row.last_seen = state.observed_at
-    if route is not None and row.destination_icao is None:
-        row.airline_icao = route.airline_icao
-        row.flight_number = route.flight_number
-        row.origin_icao = route.origin.icao
-        row.destination_icao = route.destination.icao
-        row.route_source = route.source
-        row.route_plausible = route.plausible
-        row.fr24_id = route.fr24_id
+    new = 0
+    for r in rows:
+        f = known.get(r.fr24_id)
+        if f is None:
+            first_seen = r.first_seen or r.takeoff_at or now
+            f = FlightRow(fr24_id=r.fr24_id, airline_icao=airline, first_seen=first_seen,
+                          service_date=first_seen.date(), listed_at=now)  # fmt: skip
+            session.add(f)
+            known[r.fr24_id] = f
+            new += 1
+        apply_summary(f, r)
     session.flush()
-    return row
+    return new
 
 
-def set_route(session: Session, row: FlightRow, route: Route) -> None:
-    """Replace the flight's route (after a check with a provider)."""
-    row.airline_icao = route.airline_icao or row.airline_icao
-    row.flight_number = route.flight_number or row.flight_number
-    row.origin_icao = route.origin.icao
-    row.destination_icao = route.destination.icao
-    row.route_source = route.source
-    row.route_plausible = route.plausible
-    row.fr24_id = route.fr24_id or row.fr24_id
-    session.flush()
+def apply_summary(f: FlightRow, r: FlightSummary) -> None:
+    """FR24's facts on our flight row; a missing value never erases a known one."""
+    for attr, value in (
+        ("callsign", r.callsign), ("flight_number", r.flight), ("registration", r.registration),
+        ("icao24", r.icao24), ("aircraft_type", r.aircraft_type), ("origin_icao", r.origin_icao),
+        ("destination_icao", r.planned_destination_icao),
+        ("actual_destination_icao", r.actual_destination_icao),
+        ("takeoff_at", r.takeoff_at), ("landed_at", r.landed_at),
+    ):  # fmt: skip
+        if value is not None:
+            setattr(f, attr, value)
+    f.ended = f.ended or r.ended
 
 
-def route_of(row: FlightRow) -> Route | None:
-    if not row.origin_icao or not row.destination_icao:
+def route_of(f: FlightRow, airports_by_icao: dict[str, Airport] | None = None) -> Route | None:
+    if not f.origin_icao or not f.destination_icao:
         return None
+    aps = airports_by_icao or {}
     return Route(
-        callsign=row.callsign,
-        source=row.route_source or "unknown",
-        origin=Airport(row.origin_icao),
-        destination=Airport(row.destination_icao),
-        airline_icao=row.airline_icao,
-        flight_number=row.flight_number,
-        plausible=row.route_plausible,
-        fr24_id=row.fr24_id,
+        callsign=f.callsign or f.flight_number or f.fr24_id,
+        origin=aps.get(f.origin_icao) or Airport(f.origin_icao),
+        destination=aps.get(f.destination_icao) or Airport(f.destination_icao),
+        flight_number=f.flight_number,
+        fr24_id=f.fr24_id,
     )
 
 
-def known_routes(session: Session, callsigns: list[str], day: datetime) -> dict[str, Route]:
-    """Routes already looked up today, so they are never looked up again."""
-    if not callsigns:
-        return {}
-    rows = session.scalars(
-        select(FlightRow).where(
-            FlightRow.callsign.in_(callsigns),
-            FlightRow.service_date == day.date(),
-            FlightRow.destination_icao.is_not(None),
+def recent_flights(session: Session, since: datetime) -> list[FlightRow]:
+    """Flights first seen since ``since`` and not yet seen arriving (candidates in the air)."""
+    return list(
+        session.scalars(
+            select(FlightRow).where(FlightRow.first_seen >= since, FlightRow.arrived_at.is_(None))
         )
     )
-    return {r.callsign: route for r in rows if (route := route_of(r))}
 
 
-# --- positions ---------------------------------------------------------------------------
+def flights_of_day(session: Session, day, airline: str) -> list[FlightRow]:
+    return list(
+        session.scalars(
+            select(FlightRow)
+            .where(FlightRow.service_date == day, FlightRow.airline_icao == airline)
+            .order_by(FlightRow.first_seen)
+        )
+    )
 
 
-def add_positions(session: Session, flight_id: int, states: list[AircraftState]) -> int:
-    """Insert positions not stored yet (same flight, source and time). Returns how many."""
+def next_legs(
+    session: Session, flights: list[FlightRow], within: timedelta
+) -> dict[int, FlightRow]:
+    """For each flight, the same aircraft's next flight in the list (by registration)."""
+    regs = {f.registration for f in flights if f.registration}
+    if not regs:
+        return {}
+    start = min(utc(f.first_seen) for f in flights)
+    end = max(utc(f.first_seen) for f in flights) + within
+    by_reg: dict[str, list[FlightRow]] = {}
+    for f in session.scalars(
+        select(FlightRow)
+        .where(FlightRow.registration.in_(regs), FlightRow.first_seen >= start,
+               FlightRow.first_seen <= end)
+        .order_by(FlightRow.first_seen)
+    ):  # fmt: skip
+        by_reg.setdefault(f.registration, []).append(f)
+    out = {}
+    for f in flights:
+        start = utc(f.first_seen)
+        later = [n for n in by_reg.get(f.registration, [])
+                 if start < utc(n.first_seen) <= start + within]  # fmt: skip
+        if later:
+            out[f.id] = later[0]
+    return out
+
+
+# --- positions (B20) ---------------------------------------------------------------------
+
+
+def add_positions(
+    session: Session, flight_id: int, states: list, kind: str, run_id: int | None
+) -> int:
+    """Insert positions not stored yet (same flight, time and kind). Returns how many.
+
+    ``states``: ``AircraftState`` or ``TrackPoint`` (a path has no ground flag)."""
     if not states:
         return 0
-    existing = set(
-        session.execute(
-            select(PositionRow.source, PositionRow.observed_at).where(
+    existing = {
+        utc(t)
+        for t in session.scalars(
+            select(PositionRow.observed_at).where(
                 PositionRow.flight_id == flight_id,
+                PositionRow.kind == kind,
                 PositionRow.observed_at >= min(s.observed_at for s in states),
             )
-        ).all()
-    )
-    existing = {(src, utc(t)) for src, t in existing}
+        )
+    }
     added = 0
     for s in states:
-        if (s.source, s.observed_at) in existing:
+        if s.observed_at in existing:
             continue
-        existing.add((s.source, s.observed_at))
+        existing.add(s.observed_at)
         session.add(
             PositionRow(
-                flight_id=flight_id,
-                source=s.source,
-                observed_at=s.observed_at,
-                latitude=s.latitude,
-                longitude=s.longitude,
-                on_ground=s.on_ground,
-                altitude_ft=s.altitude_ft,
-                ground_speed_kt=s.ground_speed_kt,
-                heading_deg=s.heading_deg,
-                vertical_rate_fpm=s.vertical_rate_fpm,
-                squawk=s.squawk,
+                flight_id=flight_id, run_id=run_id, kind=kind, observed_at=s.observed_at,
+                latitude=s.latitude, longitude=s.longitude,
+                on_ground=getattr(s, "on_ground", False), altitude_ft=s.altitude_ft,
+                ground_speed_kt=s.ground_speed_kt, heading_deg=s.heading_deg,
+                vertical_rate_fpm=getattr(s, "vertical_rate_fpm", None),
+                squawk=getattr(s, "squawk", None),
             )
-        )
+        )  # fmt: skip
         added += 1
     session.flush()
     return added
 
 
-def recent_track(
-    session: Session,
-    flight: FlightRow,
-    since: datetime,
-    until: datetime | None = None,
-    live_only: bool = True,
-) -> list[AircraftState]:
-    """Positions since ``since``. ``live_only`` leaves out tracks fetched afterwards
-    (sources ending in "-path"), which the detection must not mix with live points."""
-    q = select(PositionRow).where(
-        PositionRow.flight_id == flight.id, PositionRow.observed_at >= since
-    )
-    if live_only:
-        q = q.where(PositionRow.source.not_like("%-path"))
-    if until is not None:
-        q = q.where(PositionRow.observed_at <= until)
-    rows = session.scalars(q.order_by(PositionRow.observed_at))
-    return [
-        AircraftState(
-            source=r.source,
-            icao24=flight.icao24 or "",
-            callsign=flight.callsign,
-            latitude=r.latitude,
-            longitude=r.longitude,
-            observed_at=utc(r.observed_at),
-            on_ground=r.on_ground,
-            altitude_ft=r.altitude_ft,
-            ground_speed_kt=r.ground_speed_kt,
-            heading_deg=r.heading_deg,
-            vertical_rate_fpm=r.vertical_rate_fpm,
-            squawk=r.squawk,
-        )
-        for r in rows
-    ]
+def _state(r: PositionRow, f: FlightRow) -> AircraftState:
+    return AircraftState(
+        source=f"wingbits-{r.kind}", icao24=f.icao24 or "", callsign=f.callsign,
+        latitude=r.latitude, longitude=r.longitude, observed_at=utc(r.observed_at),
+        on_ground=r.on_ground, altitude_ft=r.altitude_ft, ground_speed_kt=r.ground_speed_kt,
+        heading_deg=r.heading_deg, vertical_rate_fpm=r.vertical_rate_fpm, squawk=r.squawk,
+    )  # fmt: skip
 
 
-def prune_positions(session: Session, now: datetime, keep_days: int = 7) -> int:
-    """Delete positions older than ``keep_days``, except those of flights with an event."""
+def track(session: Session, f: FlightRow, since: datetime) -> list[AircraftState]:
+    """Live positions (snapshot and watch) of one flight since ``since``, oldest first."""
+    rows = session.scalars(
+        select(PositionRow)
+        .where(PositionRow.flight_id == f.id, PositionRow.observed_at >= since,
+               PositionRow.kind.in_(LIVE_KINDS))
+        .order_by(PositionRow.observed_at)
+    )  # fmt: skip
+    return [_state(r, f) for r in rows]
+
+
+def last_position(session: Session, f: FlightRow, before: datetime | None = None):
+    q = select(PositionRow).where(PositionRow.flight_id == f.id, PositionRow.kind.in_(LIVE_KINDS))
+    if before is not None:
+        q = q.where(PositionRow.observed_at < before)
+    row = session.scalar(q.order_by(PositionRow.observed_at.desc()).limit(1))
+    return _state(row, f) if row else None
+
+
+def prune_positions(session: Session, now: datetime, keep_days: int = 14) -> int:
+    """Delete positions older than ``keep_days``, except those of flights with an alert."""
     with_event = select(EventRow.flight_id)
     result = session.execute(
         delete(PositionRow).where(
@@ -222,20 +223,45 @@ def prune_positions(session: Session, now: datetime, keep_days: int = 7) -> int:
     return result.rowcount or 0
 
 
+# --- watches (B20) -----------------------------------------------------------------------
+
+
+def active_watches(session: Session) -> list[WatchRow]:
+    return list(
+        session.scalars(select(WatchRow).where(WatchRow.ended_at.is_(None)).order_by(WatchRow.id))
+    )
+
+
+def start_watch(session: Session, flight_id: int, reason: str, detail: str, now: datetime):
+    """Open a watch for the flight, or refresh the open one. Returns (watch, opened)."""
+    row = session.scalar(
+        select(WatchRow).where(WatchRow.flight_id == flight_id, WatchRow.ended_at.is_(None))
+    )
+    if row is not None:
+        row.last_clue_at = now
+        row.detail = detail[:300]
+        session.flush()
+        return row, False
+    row = WatchRow(flight_id=flight_id, reason=reason, detail=detail[:300], started_at=now,
+                   last_clue_at=now)  # fmt: skip
+    session.add(row)
+    session.flush()
+    return row, True
+
+
+def end_watch(row: WatchRow, reason: str, now: datetime) -> None:
+    row.ended_at, row.end_reason = now, reason
+
+
 # --- events ------------------------------------------------------------------------------
 
 
 def _evidence_json(items: tuple[Evidence, ...]) -> list[dict]:
     return [
-        {
-            "kind": e.kind,
-            "at": e.at.isoformat(),
-            "description": e.description,
-            "airport_icao": e.airport_icao,
-            "source": e.source,
-        }
+        {"kind": e.kind, "at": e.at.isoformat(), "description": e.description,
+         "airport_icao": e.airport_icao, "source": e.source}
         for e in items
-    ]
+    ]  # fmt: skip
 
 
 def event_of(row: EventRow) -> Event:
@@ -266,20 +292,19 @@ def event_of(row: EventRow) -> Event:
                 e.get("source"),
             )
             for e in row.evidence or []
-        ),
+        ),  # fmt: skip
     )
 
 
-def event_for(session: Session, flight_id: int) -> Event | None:
-    row = session.scalar(select(EventRow).where(EventRow.flight_id == flight_id))
-    return event_of(row) if row else None
+def event_row(session: Session, flight_id: int) -> EventRow | None:
+    return session.scalar(select(EventRow).where(EventRow.flight_id == flight_id))
 
 
 def save_event(
     session: Session, flight_id: int, event: Event, reasons: tuple[str, ...], now: datetime
 ) -> EventRow:
     """Create or update the flight's event; each call with reasons adds a history entry."""
-    row = session.scalar(select(EventRow).where(EventRow.flight_id == flight_id))
+    row = event_row(session, flight_id)
     if row is None:
         row = EventRow(flight_id=flight_id, history=[])
         session.add(row)
@@ -294,35 +319,79 @@ def save_event(
     row.closure = event.closure.value if event.closure else None
     row.evidence = _evidence_json(event.evidence)
     if reasons:
-        entry = {
-            "at": now.isoformat(),
-            "state": event.state.value,
-            "airport_icao": event.airport_icao,
-            "basis": row.basis,
-            "confidence": event.confidence,
-            "reasons": list(reasons),
-        }
+        entry = {"at": now.isoformat(), "state": event.state.value,
+                 "airport_icao": event.airport_icao, "basis": row.basis,
+                 "confidence": event.confidence, "reasons": list(reasons)}  # fmt: skip
         row.history = [*(row.history or []), entry]
     session.flush()
     return row
 
 
-def open_events(session: Session) -> list[tuple[int, Event]]:
-    rows = session.scalars(
-        select(EventRow).where(EventRow.state != State.CLOSED.value).order_by(EventRow.opened_at)
-    )
-    return [(r.flight_id, event_of(r)) for r in rows]
+def open_event_flights(session: Session) -> list[int]:
+    return list(session.scalars(select(EventRow.flight_id).where(EventRow.state != "closed")))
 
 
-def recent_events(session: Session, since: datetime, limit: int = 200) -> list[EventRow]:
+# --- runs --------------------------------------------------------------------------------
+
+
+def start_run(session: Session, job: str, now: datetime) -> RunRow:
+    row = RunRow(job=job, started_at=now, stats={}, spent={}, errors={})
+    session.add(row)
+    session.flush()
+    return row
+
+
+def last_run(session: Session, job: str, ok_only: bool = False) -> RunRow | None:
+    q = select(RunRow).where(RunRow.job == job)
+    if ok_only:
+        q = q.where(RunRow.ok.is_(True))
+    return session.scalar(q.order_by(RunRow.started_at.desc()).limit(1))
+
+
+def listing_cursor(session: Session) -> datetime | None:
+    """Where the last successful listing stopped (the next one starts there)."""
+    for row in session.scalars(
+        select(RunRow).where(RunRow.job == "listing", RunRow.ok.is_(True))
+        .order_by(RunRow.started_at.desc()).limit(20)
+    ):  # fmt: skip
+        until = (row.stats or {}).get("until")
+        if until:
+            return datetime.fromisoformat(until)
+    return None
+
+
+def first_run_at(session: Session, job: str) -> datetime | None:
+    return utc(session.scalar(select(func.min(RunRow.started_at)).where(RunRow.job == job)))
+
+
+def snapshot_runs(session: Session, since: datetime, until: datetime) -> list[RunRow]:
+    """Successful snapshots between two times (the clock the coverage is measured on)."""
     return list(
         session.scalars(
-            select(EventRow)
-            .where(EventRow.opened_at >= since)
-            .order_by(EventRow.opened_at.desc())
-            .limit(limit)
+            select(RunRow)
+            .where(RunRow.job == "snapshot", RunRow.ok.is_(True), RunRow.started_at >= since,
+                   RunRow.started_at <= until)
+            .order_by(RunRow.started_at)
         )
-    )
+    )  # fmt: skip
+
+
+def seen_in_runs(session: Session, run_ids: list[int]) -> dict[int, set[int]]:
+    """Flight id -> the snapshot runs (of ``run_ids``) in which Wingbits saw it."""
+    out: dict[int, set[int]] = {}
+    if not run_ids:
+        return out
+    for flight_id, run_id in session.execute(
+        select(PositionRow.flight_id, PositionRow.run_id).where(
+            PositionRow.run_id.in_(run_ids), PositionRow.kind == "snapshot"
+        )
+    ):
+        out.setdefault(flight_id, set()).add(run_id)
+    return out
+
+
+def prune_runs(session: Session, now: datetime, keep_days: int = 30) -> None:
+    session.execute(delete(RunRow).where(RunRow.started_at < now - timedelta(days=keep_days)))
 
 
 # --- budget ------------------------------------------------------------------------------
@@ -345,145 +414,4 @@ def save_budget(session: Session, budget: Budget, now: datetime) -> None:
             row = SourceUsageRow(source=source, period_key=bucket.key, unit=bucket.unit)
             session.add(row)
         row.used, row.limit, row.updated_at = bucket.used, bucket.limit, now
-    session.flush()
-
-
-def usage_rows(session: Session) -> list[SourceUsageRow]:
-    """Spending per source and period, newest period first."""
-    return list(
-        session.scalars(
-            select(SourceUsageRow).order_by(SourceUsageRow.period_key.desc(), SourceUsageRow.source)
-        )
-    )
-
-
-def counts(session: Session) -> dict[str, int]:
-    return {
-        "flights": session.scalar(select(func.count()).select_from(FlightRow)) or 0,
-        "positions": session.scalar(select(func.count()).select_from(PositionRow)) or 0,
-        "open_events": session.scalar(
-            select(func.count()).select_from(EventRow).where(EventRow.state != "closed")
-        )
-        or 0,
-    }
-
-
-# --- coverage grid (B13) -----------------------------------------------------------------
-
-
-def route_rows(session: Session) -> list[tuple[str, str | None, str]]:
-    return list(
-        session.execute(
-            select(RouteRowTable.callsign, RouteRowTable.airline_icao, RouteRowTable.airport_codes)
-        ).all()
-    )
-
-
-def record_cell_flights(session: Session, day, seen: dict[tuple[str, str], dict]) -> None:
-    """``seen``: (cell, callsign) -> {"opensky": bool, "wingbits": bool, "low": bool}."""
-    if not seen:
-        return
-    cells = {c for c, _ in seen}
-    existing = {
-        (r.cell, r.callsign): r
-        for r in session.scalars(
-            select(CellFlightRow).where(CellFlightRow.day == day, CellFlightRow.cell.in_(cells))
-        )
-    }
-    for (cell, callsign), flags in seen.items():
-        row = existing.get((cell, callsign))
-        if row is None:
-            session.add(CellFlightRow(cell=cell, day=day, callsign=callsign, **flags))
-        else:
-            row.opensky = row.opensky or flags["opensky"]
-            row.wingbits = row.wingbits or flags["wingbits"]
-            row.low = row.low or flags["low"]
-    session.flush()
-
-
-def add_cell_hours(session: Session, hour: datetime, counts: dict[str, dict]) -> None:
-    """Adds ``counts`` (cell -> {opensky_all, opensky_low, lost, lost_low, found}) to the hour."""
-    if not counts:
-        return
-    existing = {
-        r.cell: r
-        for r in session.scalars(
-            select(CellHourRow).where(CellHourRow.hour == hour, CellHourRow.cell.in_(set(counts)))
-        )
-    }
-    keys = ("opensky_all", "opensky_low", "lost", "lost_low", "found")
-    for cell, c in counts.items():
-        row = existing.get(cell)
-        if row is None:
-            session.add(CellHourRow(cell=cell, hour=hour, **{k: c.get(k, 0) for k in keys}))
-        else:
-            for k in keys:
-                setattr(row, k, getattr(row, k) + c.get(k, 0))
-    session.flush()
-
-
-def observed_per_day(session: Session, since) -> dict[str, float]:
-    """Different monitored flights per cell per day, over the days with data since ``since``."""
-    days = session.scalar(
-        select(func.count(func.distinct(CellFlightRow.day))).where(CellFlightRow.day >= since)
-    )
-    if not days:
-        return {}
-    rows = session.execute(
-        select(CellFlightRow.cell, func.count())
-        .where(CellFlightRow.day >= since)
-        .group_by(CellFlightRow.cell)
-    ).all()
-    return {cell: n / days for cell, n in rows}
-
-
-def save_scope(session: Session, cells, now: datetime) -> None:
-    session.execute(delete(CellRow))
-    for c in cells:
-        session.add(
-            CellRow(cell=c.cell, planned_routes=c.planned_routes,
-                    observed_per_day=c.observed_per_day, airports=",".join(c.airports)[:400],
-                    airlines=",".join(c.airlines)[:80], reason=c.reason, updated_at=now)
-        )  # fmt: skip
-    session.flush()
-
-
-def scope_cells(session: Session) -> list[CellRow]:
-    return list(session.scalars(select(CellRow)))
-
-
-def prune_coverage(session: Session, now: datetime, keep_days: int = 14) -> None:
-    cutoff = now - timedelta(days=keep_days)
-    session.execute(delete(CellFlightRow).where(CellFlightRow.day < cutoff.date()))
-    session.execute(delete(CellHourRow).where(CellHourRow.hour < cutoff))
-
-
-def cell_24h(session: Session, cells: set[str], since: datetime) -> dict[str, dict]:
-    """OpenSky aircraft and hole clues per cell since ``since`` (sums over the hours)."""
-    if not cells:
-        return {}
-    rows = session.execute(
-        select(CellHourRow.cell, func.sum(CellHourRow.opensky_all), func.sum(CellHourRow.lost),
-               func.sum(CellHourRow.lost_low))
-        .where(CellHourRow.hour >= since, CellHourRow.cell.in_(cells))
-        .group_by(CellHourRow.cell)
-    ).all()  # fmt: skip
-    return {c: {"opensky": a or 0, "lost": b or 0, "lost_low": d or 0} for c, a, b, d in rows}
-
-
-def cell_statuses(session: Session) -> dict[str, CellStatusRow]:
-    return {r.cell: r for r in session.scalars(select(CellStatusRow))}
-
-
-def save_cell_test(session: Session, cell: str, state, next_at: datetime, result: dict,
-                   now: datetime) -> None:  # fmt: skip
-    row = session.get(CellStatusRow, cell)
-    if row is None:
-        row = CellStatusRow(cell=cell, status="unknown", streak=0, tests=0)
-        session.add(row)
-    if row.status != state.status:
-        row.changed_at = now
-    row.status, row.candidate = state.status, state.candidate
-    row.streak, row.tests = state.streak, state.tests
-    row.last_test_at, row.next_test_at, row.last_result = now, next_at, result
     session.flush()

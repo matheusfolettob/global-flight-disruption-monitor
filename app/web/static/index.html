@@ -40,25 +40,29 @@
     <section class="mapwrap" id="map">
       <div class="chips" role="group" aria-label="Map filter">
         <button class="chip" id="c-all" aria-pressed="true">All airborne <b id="n-all">0</b></button>
-        <button class="chip" id="c-alert" aria-pressed="false">With alert only <b id="n-alert">0</b></button>
+        <button class="chip" id="c-alert" aria-pressed="false">Watched or alert <b id="n-alert">0</b></button>
       </div>
       <div class="maptools"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit to view" title="Fit to view">⤢</button></div>
       <div class="legend">
-        <span><i class="sw" style="--c:var(--plane)"></i>Airborne, normal</span>
+        <span><i class="sw" style="--c:var(--plane)"></i>Seen in the last 20 min</span>
+        <span><i class="sw ring" style="--c:var(--accent)"></i>Watched (every 2 min)</span>
         <span><i class="sw" style="--c:var(--possible)"></i>Possible</span>
         <span><i class="sw" style="--c:var(--confirmed)"></i>Confirmed</span>
         <span><i class="sw" style="--c:var(--landed)"></i>Landed</span>
         <span><i class="lg"></i>Track</span><span><i class="lg est"></i>Estimated airport</span>
       </div>
-      <div class="nolive" id="nolive" hidden><b>No aircraft right now</b><span>No monitored flight was seen in the last 10 minutes. Is the cycle running? scripts/logs.sh</span></div>
+      <div class="nolive" id="nolive" hidden><b>No aircraft right now</b><span>No listed flight was seen in the last 20 minutes. Is the worker running? scripts/logs.sh</span></div>
       <div class="popup" id="popup" hidden></div>
     </section>
     <aside class="panel" id="center"><div class="empty">Loading…</div></aside>
   </main>
 
-  <main class="main" id="view-hist" hidden style="grid-template-columns:minmax(0,1fr)">
+  <main class="main" id="view-hist" hidden style="grid-template-columns:minmax(0,3fr) minmax(0,2fr)">
     <section class="panel hist"><div class="ch"><h2>Alerts · last 7 days</h2><span id="hcount"></span></div>
       <div class="scroll"><table class="ht"><thead><tr><th>Opened</th><th>Flight</th><th>Route</th><th>To</th><th>State</th><th>Basis</th><th>Closed</th></tr></thead><tbody id="hbody"></tbody></table></div>
+    </section>
+    <section class="panel hist"><div class="ch"><h2>Watched · last 24 h</h2><span id="wcount"></span></div>
+      <div class="scroll"><table class="ht"><thead><tr><th>From</th><th>Flight</th><th>Route</th><th>Why</th><th>Until</th></tr></thead><tbody id="wbody"></tbody></table></div>
     </section>
   </main>
 
@@ -66,19 +70,18 @@
     <section class="mapwrap" id="covmap">
       <div class="maptools"><button id="czin" aria-label="Zoom in">+</button><button id="czout" aria-label="Zoom out">−</button><button id="czfit" aria-label="Fit to view" title="Fit to view">⤢</button></div>
       <div class="legend">
-        <span><i class="sw" style="--c:#3ECF8E"></i>OpenSky covers</span>
-        <span><i class="sw" style="--c:#39C4D6"></i>Wingbits adds · collected</span>
-        <span><i class="sw" style="--c:#FF6A55"></i>Nobody sees</span>
-        <span><i class="sw" style="--c:#F5C542"></i>Testing</span>
-        <span>Only cells where the monitored airlines fly</span>
+        <span>Routes of the last 24 h · share of snapshots that saw the flight:</span>
+        <span><i class="sw" style="--c:#3ECF8E"></i>90% or more</span>
+        <span><i class="sw" style="--c:#F5C542"></i>50–89%</span>
+        <span><i class="sw" style="--c:#FF6A55"></i>under 50%</span>
       </div>
-      <div class="nolive" id="covempty" hidden><b>No cells yet</b><span>The scope is built in the first cycle after start. Is the worker running?</span></div>
+      <div class="nolive" id="covempty" hidden><b>No finished flight yet</b><span>A route appears once its flights have landed (estimated). Is the worker running?</span></div>
     </section>
     <aside class="panel" id="covpanel"><div class="empty">Loading…</div></aside>
   </main>
 
   <main class="main" id="view-xc" hidden style="grid-template-columns:360px minmax(0,1fr)">
-    <section class="panel"><div class="ch"><h2>Days checked against FR24</h2><span id="xcount"></span></div>
+    <section class="panel"><div class="ch"><h2>Days closed</h2><span id="xcount"></span></div>
       <div class="scroll" id="xdays"><div class="empty">Loading…</div></div>
     </section>
     <section class="panel"><div class="scroll" id="xday"><div class="empty">Choose a day.</div></div></section>

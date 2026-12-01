@@ -1,88 +1,101 @@
 # Database
 
-Postgres 16 (`db` service in docker-compose locally, a managed Postgres in the cloud).
-Schema in `app/storage/tables.py`, migrations in `migrations/` (Alembic), every read and
-write in `app/storage/repo.py`. All times in UTC.
+Postgres 16 in Docker (SQLite in the tests). One migration, `0001` (2026-12-01, B23). All
+times in UTC. Code: `app/storage/tables.py` (tables), `app/storage/repo.py` (every query).
 
 ```mermaid
 erDiagram
-    FLIGHTS ||--o{ POSITIONS : has
-    FLIGHTS ||--o| EVENTS : "may have one"
-    AIRPORTS ||..o{ EVENTS : "airport_icao"
-    FLIGHTS {
+    flights ||--o{ positions : "seen at"
+    flights ||--o{ watches : "watched"
+    flights ||--o| events : "alert"
+    flights ||--o{ closure_flights : "settled"
+    runs ||--o{ positions : "took"
+    closure_days ||--o{ closure_flights : "has"
+    flights {
         int id PK
-        string callsign "unique with service_date"
-        date service_date
-        string flight_number
+        string fr24_id UK
+        date service_date "UTC day of first_seen"
+        string registration "chains the day (B21)"
+        string icao24 "matches Wingbits"
         string origin_icao
         string destination_icao "planned"
-        string route_source "routebook or fr24"
-        bool route_plausible
-        string fr24_id
+        string actual_destination_icao "FR24"
+        datetime first_seen
+        datetime takeoff_at
+        datetime landed_at
+        string arrived_icao "seen on the ground by Wingbits"
     }
-    POSITIONS {
-        int id PK
+    positions {
         int flight_id FK
-        string source "opensky, wingbits..."
-        timestamp observed_at "unique with flight and source"
+        int run_id FK
+        string kind "snapshot, watch, path"
+        datetime observed_at
         float latitude
         float longitude
         bool on_ground
-        int altitude_ft
-        string squawk
     }
-    EVENTS {
-        int id PK
-        int flight_id FK "one per flight"
+    watches {
+        int flight_id FK
+        string reason "clue or alert"
+        datetime started_at
+        datetime last_clue_at
+        datetime ended_at
+        string end_reason
+    }
+    events {
+        int flight_id FK
         string state "possible, confirmed, landed, closed"
-        string kind "diversion, return_to_origin"
         string airport_icao
         string basis "inferred, observed, provider"
-        float confidence
         json evidence
-        json history "every change with its reasons"
+        json history
     }
-    SOURCE_USAGE {
-        string source PK
-        string period_key PK "2026-11-29 or 2026-11"
-        float used
-        float limit
+    runs {
+        string job "listing, snapshot, watch, closure"
+        datetime started_at
+        bool ok
+        json stats
+        json spent "per source"
+        json errors
     }
-    AIRPORTS {
-        string icao PK
-        string iata
-        string name
-        float latitude
-        float longitude
+    closure_days {
+        date day PK
+        string airline PK
+        int settled_free
+        int checked
+        int detected
+        int missed
+        int false_alarms
+    }
+    closure_flights {
+        date day PK
+        int flight_id PK
+        string settled_by "chain, arrival, fr24, none"
+        string chain "linked, broken, no_next, no_registration"
+        string category "normal, diverted, returned, unknown"
+        string outcome "detected, late, missed, false_alarm, ok, unknown"
+        float lead_minutes
+        float coverage_pct
     }
 ```
 
-| Table | Kept | Why |
-| --- | --- | --- |
-| `flights` | always | one row per callsign and UTC day; the route is filled once and never looked up again |
-| `positions` | 7 days, longer for flights with an event (`repo.prune_positions`) | the detection reads the last minutes; event tracks stay for review |
-| `events` | always | state, airport and its basis, evidence, and a history of every change |
-| `source_usage` | always | what each source spent this day or month, so a restart never resets a cap |
-| `airports` | reloaded on start | OurAirports large and medium airports with an ICAO code |
+Also: `airports` (OurAirports large and medium airports, loaded on every start) and
+`source_usage` (spending per source and day/month, so a restart forgets nothing).
 
-## Commands
+## Keeping it small
 
-```bash
-docker compose up db -d             # Postgres on localhost:5432
-alembic upgrade head                # create or update the tables (uses DATABASE_URL)
-python -m app.storage.airports      # load OurAirports (public CSV, no key)
+The daily closure deletes positions older than 14 days (except those of flights with an
+alert) and runs older than 30 days.
+
+## Useful queries
+
+```sql
+-- cost per job and day
+select job, started_at::date as day, count(*), sum((spent->>'fr24')::float) as fr24,
+       sum((spent->>'wingbits')::float) as wingbits
+from runs group by 1, 2 order by 2 desc, 1;
+
+-- why flights were watched today
+select reason, end_reason, count(*) from watches
+where started_at::date = current_date group by 1, 2;
 ```
-
-`docker compose up` runs the `migrate` service first (migrations + airports), then the app.
-For commands run on the Mac itself, outside Docker, `DATABASE_URL` points at `localhost`
-instead of `db`.
-
-## Later tables
-
-| Table | Migration | What |
-| --- | --- | --- |
-| `cycles.route_checks` | 0004 | route checks per cycle (B11) |
-| `cycles.coverage` | 0005 | Wingbits requests and grid counts per cycle |
-| `cells`, `cell_flights`, `cell_hours` | 0006 | coverage scope and what each source saw per cell (B13) |
-| `cell_status` | 0007 | validated coverage status per cell (B14) |
-| `crosscheck_runs`, `crosscheck_flights` | 0008 | daily crosscheck against FR24 (B15) |

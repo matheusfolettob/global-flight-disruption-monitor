@@ -25,18 +25,16 @@ IP="$(md public-ipv4 || true)"
 
 # 3. Settings: the same single .env as on the Mac, plus the cloud compose file.
 if [ ! -f .env ]; then
-  # The first UTC day is only partly watched: the crosscheck starts with the next one.
-  printf 'RUN_MODE=live\nMONITORED_AIRLINES=VLG\nAPP_ENV=aws\nCROSSCHECK_FIRST_DAY=%s\n' \
-    "$(date -u -d tomorrow +%F)" > .env
+  printf 'RUN_MODE=live\nMONITORED_AIRLINES=VLG\nAPP_ENV=aws\n' > .env
   chmod 600 .env
-  say "Created .env with the defaults (Vueling, live, crosscheck from $(date -u -d tomorrow +%F))."
+  say "Created .env with the defaults (Vueling, live)."
 fi
 grep -q '^COMPOSE_FILE=' .env || echo 'COMPOSE_FILE=docker-compose.yml:deploy/aws/compose.yml' >> .env
 if ! grep -q '^RUN_MODE=live' .env; then
   say "RUN_MODE is not 'live' in .env. Fix that line, then: sudo systemctl restart gfdm"
   exit 1
 fi
-KEYS=(OPENSKY_CLIENT_ID OPENSKY_CLIENT_SECRET WINGBITS_API_KEY FR24_API_TOKEN AEROAPI_KEY)
+KEYS=(FR24_API_TOKEN WINGBITS_API_KEY)
 if grep -qE "^($(IFS='|'; echo "${KEYS[*]}"))=." .env; then
   say "There are keys written in .env. Keys belong in Parameter Store (/gfdm/NAME); remove them from .env."
   exit 1
@@ -53,8 +51,7 @@ found=" "
 while IFS=$'\t' read -r name value; do
   n="${name#/gfdm/}"
   case "$n" in
-    OPENSKY_CLIENT_ID|OPENSKY_CLIENT_SECRET|WINGBITS_API_KEY|FR24_API_TOKEN|AEROAPI_KEY|\
-DASHBOARD_PASSWORD|DASHBOARD_USER|GFDM_DOMAIN)
+    FR24_API_TOKEN|WINGBITS_API_KEY|DASHBOARD_PASSWORD|DASHBOARD_USER|GFDM_DOMAIN)
       export "$n=$value"; found+="$n " ;;
   esac
 done <<< "$params"
@@ -78,13 +75,13 @@ export DASHBOARD_HASH
 unset DASHBOARD_PASSWORD
 
 # 6. Up.
-say "Starting: database, migrations, cycle, crosscheck, dashboard, HTTPS door..."
+say "Starting: database, migrations, worker, dashboard, HTTPS door..."
 docker compose up -d --build --remove-orphans
 for _ in $(seq 1 90); do
   if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
     say "Running. Dashboard: https://$GFDM_DOMAIN  (user: $DASHBOARD_USER)
 The HTTPS certificate can take a minute on the first start.
-Cycle log: scripts/logs.sh"
+Worker log: scripts/logs.sh"
     exit 0
   fi
   sleep 2

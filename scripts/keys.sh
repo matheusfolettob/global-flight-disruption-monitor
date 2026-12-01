@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 SERVICE="gfdm"
-NAMES=(OPENSKY_CLIENT_ID OPENSKY_CLIENT_SECRET WINGBITS_API_KEY FR24_API_TOKEN AEROAPI_KEY)
+NAMES=(FR24_API_TOKEN WINGBITS_API_KEY)
 
 if ! command -v security >/dev/null 2>&1; then
   echo "The macOS 'security' command is not available here."; exit 1
