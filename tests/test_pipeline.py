@@ -344,3 +344,52 @@ def test_an_aircraft_missing_from_the_list_is_looked_up_once(world):
     assert second["unlisted"] == [] and second["seen"] == 2
     third = run(w, "snapshot", T0 + timedelta(minutes=30))
     assert "unlisted_looked_up" not in third  # in the list now: never asked again
+
+
+def test_the_next_flight_of_the_same_aircraft_is_not_drawn_on_the_earlier_one(world):
+    """2026-12-01: EC-MEL near Barcelona at 23:12 was drawn on its earlier VY8534 BCN-ALG
+    (same hex, other callsign). It must count as unlisted, never as VY8534."""
+    w = world
+    w.listing = [
+        fr24_row("z1", "VY8534", "EC-MEL", "3443D1", "LEBL", "LEPA",  # earlier flight
+                 T0 - timedelta(hours=3), takeoff=T0 - timedelta(hours=3)),
+        fr24_row("z2", "VY2001", "EC-MLD", "aaaaaa", "LEMD", "LEBL",  # keeps BCN in the snapshot
+                 T0 - timedelta(minutes=50), takeoff=T0 - timedelta(minutes=35)),
+    ]  # fmt: skip
+    run(w, "listing", T0)
+    w.aircraft = [wb_row("3443d1", "VLG8535", 41.3, 2.3, T0, alt=2800)]  # next flight, unlisted
+    stats = run(w, "snapshot", T0)
+    assert stats["seen"] == 0 and stats["unlisted"] == ["VLG8535"]
+    with db.session_scope() as s:
+        f = s.scalar(select(FlightRow).where(FlightRow.fr24_id == "z1"))
+        assert repo.last_position(s, f) is None and f.arrived_icao is None
+
+
+def test_a_position_without_callsign_only_counts_inside_the_flight_time(world):
+    from app.pipeline.snapshot import same_flight
+    from app.sources.models import AircraftState
+
+    w = world
+    w.listing = [
+        fr24_row(
+            "z1",
+            "VY2001",
+            "EC-MLD",
+            "3443D1",
+            "LEMD",
+            "LEBL",
+            T0 - timedelta(minutes=50),
+            takeoff=T0 - timedelta(minutes=35),
+        )
+    ]
+    run(w, "listing", T0)
+    with db.session_scope() as s:
+        f = s.scalar(select(FlightRow))
+        aps = repo.airports(s)
+
+        def at(minutes):
+            return AircraftState("wingbits", "3443d1", None, 41.0, 0.0,
+                                 T0 + timedelta(minutes=minutes), False)  # fmt: skip
+
+        assert same_flight(f, at(0), aps)  # in the air, as expected
+        assert not same_flight(f, at(180), aps)  # hours after its landing: another flight

@@ -34,6 +34,7 @@ from app.storage.tables import FlightRow, RunRow
 logger = logging.getLogger("snapshot")
 
 LOOKBACK = timedelta(hours=12)
+LATE = timedelta(minutes=45)  # margin after a flight's expected landing for a position
 LOOKUP_MAX = 15  # unlisted aircraft looked up on FR24 per snapshot (one request)
 LOOKUP_BACK = timedelta(hours=6)
 
@@ -60,13 +61,29 @@ def latest_by_hex(batch: dict[str, list[AircraftState]]) -> list[AircraftState]:
     return list(best.values())
 
 
-def match(flights: list[FlightRow], state: AircraftState) -> FlightRow | None:
-    """The listed flight this aircraft is flying: same hex (or callsign), latest first seen
-    before the position."""
-    found = [f for f in flights if f.icao24 and f.icao24 == state.icao24]
-    if not found and state.callsign:
-        found = [f for f in flights if f.callsign == state.callsign]
-    found = [f for f in found if repo.utc(f.first_seen) <= state.observed_at]
+def same_flight(f: FlightRow, state: AircraftState, airports) -> bool:
+    """Is this position from this listed flight, or from another flight of the same aircraft?
+
+    An aircraft flies several flights a day and the airline gives each its own callsign
+    (2026-12-01: EC-MEL's next flight was drawn on its earlier VY8534 BCN-ALG). So when both
+    callsigns are known they must agree; without one, the position must fall inside the
+    flight's expected time in the air (plus margin)."""
+    if f.callsign and state.callsign:
+        return f.callsign == state.callsign
+    start = repo.utc(f.first_seen)
+    _, end = expected.airborne(f, airports)
+    if expected.departed(f) is None:
+        end = start + expected.GATE_WAIT + expected.block(f, airports)
+    return start <= state.observed_at <= end + LATE
+
+
+def match(flights: list[FlightRow], state: AircraftState, airports) -> FlightRow | None:
+    """The listed flight this aircraft is flying: same hex or callsign, and the same flight
+    (``same_flight``); the latest first seen if several."""
+    found = [f for f in flights
+             if ((f.icao24 and f.icao24 == state.icao24) or
+                 (state.callsign and f.callsign == state.callsign))
+             and same_flight(f, state, airports)]  # fmt: skip
     return max(found, key=lambda f: repo.utc(f.first_seen)) if found else None
 
 
@@ -144,7 +161,7 @@ def run(ctx: Context, session: Session, run: RunRow, now: datetime, errors: dict
     missing: list[AircraftState] = []
 
     def take(state: AircraftState) -> None:
-        f = match(candidates, state)
+        f = match(candidates, state, ctx.airports)
         if f is None:
             stats["unlisted"].append(state.callsign or state.icao24)
             if state.callsign and not state.on_ground:
