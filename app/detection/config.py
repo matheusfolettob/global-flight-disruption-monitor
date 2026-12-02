@@ -26,6 +26,20 @@ class DetectionConfig:
     max_inferred_confidence: float = 0.85
     emergency_bonus: float = 0.1
 
+    holding_radius_nm: float = 40.0
+    """Holding, circling and go-arounds count this close to the planned destination."""
+    holding_window_minutes: int = 12
+    holding_turn_deg: float = 300.0
+    """Circling: the track turned at least this much in the window, without getting closer."""
+    holding_closer_nm: float = 5.0
+    holding_stay_minutes: int = 15
+    """Airborne near the destination at least this long (two snapshots in a row)."""
+    go_around_nm: float = 8.0
+    go_around_low_ft: int = 2500
+    go_around_climb_ft: int = 1500
+    holding_confidence: float = 0.4
+    go_around_confidence: float = 0.5
+
     post_landing_window_minutes: int = 30
     stale_after_minutes: int = 180
 

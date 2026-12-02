@@ -88,6 +88,8 @@ keeps its window until it succeeds).
 - The airborne window is estimated from FR24's times and the route length; it decides which
   flights the snapshot looks for and how coverage is counted, not the outcome of the closure.
 - Wingbits sees only where it has receivers; the Coverage tab shows the routes it misses.
+- Every alert keeps its whole track: the Wingbits path is fetched when it opens and again when
+  it lands or closes (B27).
 - A flight that stops sending data may have landed or left coverage. Only FR24 or a sighting
   on the ground says it landed: the landing check asks FR24 about every flight nobody saw
   arriving, after its expected landing (B26).

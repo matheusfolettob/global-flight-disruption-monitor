@@ -11,7 +11,8 @@ position with the previous one and the planned route, and names what looks wrong
     holding    airborne near the destination in two snapshots in a row
 
 None of these is an alert. A clue only puts the flight on the watch, where the engine sees a
-position every 2 minutes and decides.
+position every 2 minutes and decides (the engine's own holding rule, B27, may open a possible
+alert from the same two snapshots).
 """
 
 from dataclasses import dataclass

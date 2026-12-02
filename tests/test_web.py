@@ -22,6 +22,7 @@ def story(world, monkeypatch):  # noqa: F811
     w.listing = [fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL",
                           t0 - timedelta(minutes=50), takeoff=t0 - timedelta(minutes=35))]  # fmt: skip
     w.by_id["z1"] = {**w.listing[0], "dest_icao_actual": "LEZG"}
+    w.path_at = t0 - timedelta(minutes=20)
     run(w, "listing", t0)
     lleida = (41.62, 0.60)
     w.aircraft = [wb_row("3443d1", "VLG2001", *lleida, t0)]

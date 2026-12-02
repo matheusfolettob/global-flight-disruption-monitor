@@ -70,6 +70,7 @@ class World:
         self.by_id: dict[str, dict] = {}  # what FR24 says about a flight looked up by id
         self.aircraft: list[dict] = []  # what Wingbits sees now (any area)
         self.calls: list[str] = []
+        self.path_at = T0 - timedelta(minutes=20)  # the one point of the Wingbits path
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path, params = request.url.path, dict(request.url.params)
@@ -102,7 +103,7 @@ class World:
         if path == "/v1/flights/3443d1/path":
             return httpx.Response(200, json={"flight": {"path": [
                 {"latitude": 40.9, "longitude": -2.0, "altitude": 30000,
-                 "timestamp": int((T0 - timedelta(minutes=20)).timestamp())}]}})  # fmt: skip
+                 "timestamp": int(self.path_at.timestamp())}]}})  # fmt: skip
         return httpx.Response(404, json={"error": path})
 
 
@@ -476,3 +477,10 @@ def test_all_mode_measures_the_free_guess(world):
     stats = run(w, "snapshot", T0 + timedelta(minutes=90))
     assert stats["landing_check"]["guess_landed"] == 1
     assert stats["landing_check"]["guess_right"] == 1
+
+
+def test_a_holding_alert_on_a_normal_flight_is_not_a_false_alarm():
+    from types import SimpleNamespace
+
+    assert closure.judge("normal", SimpleNamespace(kind="holding"), None) == ("ok", None)
+    assert closure.judge("normal", SimpleNamespace(kind="diversion"), None)[0] == "false_alarm"

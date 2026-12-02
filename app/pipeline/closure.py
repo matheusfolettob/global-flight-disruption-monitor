@@ -106,7 +106,10 @@ def judge(cat: str, event: EventRow | None, landed_at: datetime | None):
     if cat == "unknown":
         return "unknown", None
     if cat == "normal":
-        return ("false_alarm" if event else "ok"), None
+        # A holding alert that never pointed at another airport said only "circling near the
+        # destination": true, not a false alarm.
+        holding_only = event is not None and event.kind == "holding"
+        return ("false_alarm" if event and not holding_only else "ok"), None
     if event is None:
         return "missed", None
     if landed_at is None:

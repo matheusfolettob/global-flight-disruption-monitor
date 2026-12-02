@@ -32,7 +32,9 @@ flowchart TD
     G -- yes --> C2[Landed<br/>airport observed, time of the sighting]
     G -- no --> T{Moving away from destination<br/>and lined up with an airport?}
     T -- yes --> PO[Possible<br/>airport estimated + confidence]
-    T -- no --> N[Nothing]
+    T -- no --> H{Circling, holding or<br/>going around near the destination?}
+    H -- yes --> HO[Possible · holding<br/>no airport yet, FR24 asked every 10 min]
+    H -- no --> N[Nothing]
     C1 --> L{Provider reports<br/>landing elsewhere?}
     C2 --> L
     PO --> L
@@ -49,6 +51,7 @@ flowchart TD
 | FR24 actual destination differs from the planned one | **Confirmed**, basis `provider`, confidence 1.0 |
 | Latest position on the ground within 3 nm of another airport | **Confirmed**, basis `observed`, confidence 0.95, and **Landed** there (time = that sighting) unless a provider already gave the landing |
 | Distance to the planned destination grows at every point of the last 8 minutes (at least 4 points, at least 4 nm in total) and an airport within 200 nm is within 35° of the track | **Possible**, basis `inferred`, confidence 0.5 to 0.85 |
+| Near the planned destination (40 nm): turned 300°+ in 12 min without getting 5 nm closer, or airborne there 15+ min, or a go-around (below 2,500 ft within 8 nm, then 1,500 ft higher) | **Possible**, kind `holding`, no airport yet, confidence 0.4 (go-around 0.5); providers asked every 10 min (B27) |
 | A provider reports the landing away from the planned destination | **Landed**, airport and time from the provider |
 | 30 minutes after the landing time | **Closed** (`post_landing_window_elapsed`) |
 | Landing at the planned destination, event still Possible or Confirmed and not confirmed by a provider | **Closed** (`dismissed`): a turn that ends at the destination does not count. A landing elsewhere stays a diversion even if the flight goes on later |
