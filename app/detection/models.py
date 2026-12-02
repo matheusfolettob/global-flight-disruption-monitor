@@ -18,6 +18,8 @@ ORDER = [State.POSSIBLE, State.CONFIRMED, State.LANDED, State.CLOSED]
 class Kind(StrEnum):
     DIVERSION = "diversion"
     RETURN_TO_ORIGIN = "return_to_origin"
+    HOLDING = "holding"
+    """Circling or a go-around near the planned destination: no other airport yet."""
 
 
 class Basis(StrEnum):

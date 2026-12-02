@@ -57,21 +57,53 @@ BCN = (41.297, 2.078)
 
 
 def test_normal_route_raises_nothing():
-    event, log = run(BCN_MAD, fly(LLEIDA, MAD, 40))
+    event, log = run(BCN_MAD, fly(LLEIDA, MAD, 32))
     assert event is None and not any(d.ask_providers for d in log)
 
 
-def test_holding_near_destination_raises_nothing():
-    # Standard hold: about 4 minutes per circuit, 15 nm from MAD, sampled every 2 minutes
-    # with a 30-second offset; positions swing back and forth instead of moving away.
-    center = destination(*MAD, 45, 15)
+def holding_over(airport, minutes):
+    """Standard hold: about 4 minutes per circuit, 15 nm out, sampled every 2 minutes with a
+    30-second offset; positions swing back and forth instead of moving away."""
+    center = destination(*airport, 45, 15)
     track = []
-    for i in range(16):
+    for i in range(minutes // 2):
         minute = i * 2 + 0.5
         phase = (minute % 4) / 4 * 360
-        track.append(at(*destination(*center, phase, 3), minute))
+        track.append(at(*destination(*center, phase, 3), minute, alt=9000))
+    return track
+
+
+def test_circling_near_the_destination_is_a_possible_alert_without_an_airport():
+    """2026-12-02 VY1200 circled over Logrono, then went to Bilbao: flag it while it circles."""
+    track = holding_over(MAD, 32)
+    event, log = run(BCN_MAD, track)
+    first = next(i for i, d in enumerate(log) if d.event is not None)
+    assert first <= 6  # within ~12 minutes of circling
+    assert event.state == State.POSSIBLE and event.kind == Kind.HOLDING
+    assert event.airport_icao is None and event.band == "low"
+    assert event.evidence[0].kind == "holding" and log[-1].ask_providers  # FR24 every 10 min
+    # FR24 then reports another airport: confirmed diversion, the holding stays in the evidence.
+    news = ProviderNews(diverted_to="LEVC", diverted_source="fr24")
+    d = evaluate(BCN_MAD, track, AIRPORTS, event, track[-1].observed_at, news)
+    assert d.event.state == State.CONFIRMED and d.event.kind == Kind.DIVERSION
+    assert d.event.airport_icao == "LEVC" and d.event.opened_at == event.opened_at
+
+
+def test_a_hold_that_ends_at_the_destination_is_dismissed():
+    track = holding_over(MAD, 32)
     event, _ = run(BCN_MAD, track)
-    assert event is None
+    landed = at(*MAD, 40, on_ground=True)
+    d = evaluate(BCN_MAD, [*track, landed], AIRPORTS, event, landed.observed_at)
+    assert d.event.state == State.CLOSED and d.event.closure == Closure.DISMISSED
+
+
+def test_a_go_around_is_a_possible_alert():
+    track = fly(LLEIDA, MAD, 26)[:-1]
+    final = [at(*destination(*MAD, 60, 4), 27, alt=1800),
+             at(*destination(*MAD, 240, 3), 29, alt=3600)]  # fmt: skip
+    event, _ = run(BCN_MAD, track + final)
+    assert event.kind == Kind.HOLDING and event.evidence[0].kind == "go_around"
+    assert event.confidence == 0.5
 
 
 def test_turn_back_to_an_alternate_is_possible_then_landed_on_the_ground():

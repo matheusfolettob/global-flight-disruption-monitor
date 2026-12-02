@@ -73,17 +73,33 @@ def assess(
         logger.info("%s %s %s: %s", event.callsign, event.state, event.airport_icao,
                     "; ".join(reasons))  # fmt: skip
     if event is not None and current is None:
-        _fetch_path(ctx, session, flight, run_id, errors)
+        _fetch_path(ctx, session, flight, run_id, errors, "open", now)
+    if event is not None and event.state in ENDED and (current is None or
+                                                      current.state not in ENDED):  # fmt: skip
+        _fetch_path(ctx, session, flight, run_id, errors, "end", now)
     return Assessment(event, changed, asked)
 
 
-def _fetch_path(ctx: Context, session: Session, flight: FlightRow, run_id, errors) -> None:
-    """Once per alert: the track Wingbits kept, so the alert's map shows the whole flight."""
+ENDED = (State.LANDED, State.CLOSED)
+PATH_MARGIN = timedelta(minutes=30)
+
+
+def _fetch_path(ctx: Context, session: Session, flight: FlightRow, run_id, errors, stage: str,
+                now: datetime) -> None:  # fmt: skip
+    """The track Wingbits kept for this aircraft (1 request), twice per alert: when it opens,
+    so its map shows the flight so far, and when it lands or closes, so the whole flight is
+    kept for a recheck. Only points of this flight are stored: the aircraft may already be
+    flying its next one (2026-12-01, EC-MEL)."""
     wingbits = ctx.sources.wingbits
-    if wingbits is None or not flight.icao24 or flight.id in ctx.with_path:
+    key = (flight.id, stage)
+    if wingbits is None or not flight.icao24 or key in ctx.with_path:
         return
-    ctx.with_path.add(flight.id)
+    ctx.with_path.add(key)
+    start = (repo.utc(flight.takeoff_at) or repo.utc(flight.departed_at)
+             or repo.utc(flight.first_seen)) - PATH_MARGIN  # fmt: skip
+    end = (repo.utc(flight.landed_at) or repo.utc(flight.arrived_at) or now) + PATH_MARGIN
     try:
-        repo.add_positions(session, flight.id, wingbits.path(flight.icao24), "path", run_id)
+        points = [p for p in wingbits.path(flight.icao24) if start <= p.observed_at <= end]
+        repo.add_positions(session, flight.id, points, "path", run_id)
     except SourceError as exc:
         errors["wingbits:path"] = str(exc)

@@ -15,8 +15,8 @@ class Context:
     airports: dict[str, Airport] = field(default_factory=dict)
     last_confirm: dict[int, datetime] = field(default_factory=dict)
     """Flight id -> last confirmation call, so a flight is asked at most every 10 minutes."""
-    with_path: set[int] = field(default_factory=set)
-    """Flights whose Wingbits path was already fetched (once per alert)."""
+    with_path: set[tuple[int, str]] = field(default_factory=set)
+    """(flight id, "open" or "end"): Wingbits paths already fetched for an alert."""
     last_watch_at: datetime | None = None
     unlisted: dict[str, datetime] = field(default_factory=dict)
     """Callsign of an airline aircraft not in the list -> when the snapshot first saw it."""

@@ -7,7 +7,12 @@
      -> **confirmed**, airport from the provider;
    - the aircraft is on the ground at another airport -> **confirmed**, airport observed;
    - the trajectory moves away from the planned destination and lines up with another
-     airport -> **possible**, airport *estimated*, with a confidence.
+     airport -> **possible**, airport *estimated*, with a confidence;
+   - it circles near the planned destination, stays airborne there for 15+ minutes, or goes
+     around -> **possible** (kind ``holding``, no airport yet): the providers are asked every
+     10 minutes from then on, so a change of destination shows up as soon as FR24 has it
+     (2026-12-02: VY1200 circled over Logrono before going to Bilbao and was flagged only
+     when it left).
 2. Did it land? A provider gives the landing airport and time, or the aircraft is seen on the
    ground at the alert's airport (time = that sighting) -> **landed**. Until then the
    providers are asked again, even after they confirmed the diversion: on 2026-12-02 VY1200's
@@ -194,6 +199,66 @@ def trajectory_candidate(
     )
 
 
+def holding_evidence(
+    track: list[AircraftState], route: Route, airports, cfg: DetectionConfig
+) -> tuple[Evidence, float] | None:
+    """Circling, a long stay or a go-around near the planned destination, with a confidence."""
+    dest = airports.get(route.destination.icao)
+    if not track or dest is None or dest.latitude is None or track[-1].on_ground:
+        return None
+    last = track[-1]
+    where = _name(dest.icao, airports)
+
+    def dist(p):
+        return distance_nm(p.latitude, p.longitude, dest.latitude, dest.longitude)
+
+    near = []  # the latest airborne positions near the destination, without a gap
+    for p in reversed(track):
+        if p.on_ground or dist(p) > cfg.holding_radius_nm:
+            break
+        near.append(p)
+    near.reverse()
+    if not near:
+        return None
+
+    low = [p for p in near if p.altitude_ft is not None and dist(p) <= cfg.go_around_nm
+           and p.altitude_ft <= cfg.go_around_low_ft]  # fmt: skip
+    if low and last.altitude_ft is not None and last.observed_at > low[0].observed_at:
+        bottom = min(p.altitude_ft for p in low)
+        if last.altitude_ft - bottom >= cfg.go_around_climb_ft:
+            return Evidence("go_around", last.observed_at,
+                            f"Go-around at {where}: down to {bottom} ft, climbing again "
+                            f"({last.altitude_ft} ft)", None, last.source), \
+                cfg.go_around_confidence  # fmt: skip
+
+    start = last.observed_at - timedelta(minutes=cfg.holding_window_minutes)
+    window = [p for p in near if p.observed_at >= start]
+    if len(window) >= cfg.min_trend_points:
+        turned, heading = 0.0, None
+        for a, b in zip(window, window[1:], strict=False):
+            if distance_nm(a.latitude, a.longitude, b.latitude, b.longitude) < 0.5:
+                continue
+            brg = bearing_deg(a.latitude, a.longitude, b.latitude, b.longitude)
+            if heading is not None:
+                turned += angle_diff(heading, brg)
+            heading = brg
+        closer = dist(window[0]) - dist(last)
+        if turned >= cfg.holding_turn_deg and closer < cfg.holding_closer_nm:
+            minutes = (last.observed_at - window[0].observed_at).total_seconds() / 60
+            return Evidence("holding", last.observed_at,
+                            f"Circling near {where}: turned {turned:.0f}° in {minutes:.0f} min, "
+                            f"{dist(last):.0f} nm out", None, last.source), \
+                cfg.holding_confidence  # fmt: skip
+
+    stayed = last.observed_at - near[0].observed_at
+    if stayed >= timedelta(minutes=cfg.holding_stay_minutes):
+        return Evidence("holding", last.observed_at,
+                        f"Airborne near {where} for {stayed.total_seconds() / 60:.0f} min "
+                        f"({dist(last):.0f} nm out)", None, last.source), \
+            cfg.holding_confidence  # fmt: skip
+    return None
+
+
 # --- rules -----------------------------------------------------------------------------
 
 
@@ -297,6 +362,28 @@ def evaluate(
         )
     if candidate is None:
         candidate = trajectory_candidate(track, route, airports, cfg)
+
+    if candidate is None and (event is None or event.state == State.POSSIBLE):
+        holding = holding_evidence(track, route, airports, cfg)
+        if holding is not None and event is None:
+            found, confidence = holding
+            event = Event(
+                callsign=route.callsign,
+                origin_icao=route.origin.icao,
+                planned_destination_icao=planned,
+                state=State.POSSIBLE,
+                kind=Kind.HOLDING,
+                opened_at=now,
+                last_data_at=last.observed_at,
+                basis=Basis.INFERRED,
+                confidence=confidence,
+                flight_number=route.flight_number,
+                icao24=last.icao24,
+                evidence=(found,),
+            )
+            reasons.append(f"opened possible: {found.description}")
+        elif holding is not None:
+            event = event.with_evidence(holding[0])
 
     if candidate is not None:
         if event is None:

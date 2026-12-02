@@ -14,7 +14,7 @@ const STATE = {
   closed: ["Closed", "--closed"],
 };
 const ORDER = ["confirmed", "possible", "landed"];
-const KIND = { diversion: "Diversion", return_to_origin: "Return to origin" };
+const KIND = { diversion: "Diversion", return_to_origin: "Return to origin", holding: "Holding" };
 const BAND = { low: 1, medium: 2, high: 3 };
 const BASIS = { inferred: "estimated", observed: "seen on the ground", provider: "reported by provider" };
 const CLOSURE = { post_landing_window_elapsed: "30 min after landing", no_landing_reported: "No data for 3 h", dismissed: "Dismissed" };
@@ -119,12 +119,13 @@ function card(a) {
   // A landed aircraft stops sending data: that is not a problem, so no warning then.
   const m = ago(a.last_data_at), stale = a.state !== "landed" && (m == null || m > STALE_MIN);
   const right = a.kind === "return_to_origin" ? `<span class="tag rto">return to origin</span>`
+    : a.kind === "holding" ? `<span class="route">${esc(a.origin || "?")} → ${esc(a.planned || "?")}</span>`
     : `<span class="route">${esc(a.origin || "?")} → <s>${esc(a.planned || "?")}</s></span>`;
   const ap = a.candidate_ap;
   const to = a.airport ? `<b>${esc(a.airport)}</b> ${esc(ap && ap.name ? ap.name : "")}` : "<b>—</b>";
   return `<li><button class="card" data-id="${a.id}" style="--state:${sv(a.state)}">
     <div class="row"><span class="flight">${flName(a)}</span>${right}</div>
-    <div class="row"><span class="to">${a.state === "landed" ? "Landed at" : "Heading to"} ${to}</span>${a.airport ? meter(a) : ""}</div>
+    <div class="row"><span class="to">${a.kind === "holding" && !a.airport ? `Circling near <b>${esc(a.planned || "?")}</b>` : `${a.state === "landed" ? "Landed at" : "Heading to"} ${to}`}</span>${a.airport || a.kind === "holding" ? meter(a) : ""}</div>
     <div class="row"><span class="upd ${stale ? "is-stale" : ""}">${a.state === "landed" && a.landed_at ? `landed ${hm(a.landed_at)}` : `${stale ? "⚠ no new data, " : "updated "}${agoTxt(m)}`}</span><span class="upd">opened ${hm(a.opened_at)}</span></div>
   </button></li>`;
 }
@@ -169,9 +170,11 @@ function renderDetail() {
       <div class="legs">
         <div class="leg"><b>${code(ap.origin)}</b><span>${esc(ap.origin && ap.origin.name || "Origin")}</span></div>
         <svg class="arc" viewBox="0 0 64 22"><path d="M2 20 Q32 -6 62 20" fill="none" stroke="var(--line-2)" stroke-width="1.5" stroke-dasharray="3 3"/></svg>
-        <div class="leg r ${est ? "est" : ""}"><b>${code(ap.candidate)}</b><span>${esc(ap.candidate && ap.candidate.name || (est ? "Estimated" : "Diverted to"))}</span></div>
+        ${!ap.candidate && a.kind === "holding"
+          ? `<div class="leg r est"><b>${code(ap.planned)}</b><span>Circling near ${esc(ap.planned && ap.planned.name || "the destination")}</span></div>`
+          : `<div class="leg r ${est ? "est" : ""}"><b>${code(ap.candidate)}</b><span>${esc(ap.candidate && ap.candidate.name || (est ? "Estimated" : "Diverted to"))}</span></div>`}
       </div>
-      <div class="planned-note">Planned destination: <s>${code(ap.planned)}</s> ${esc(ap.planned && ap.planned.name || "")}</div>
+      ${!ap.candidate && a.kind === "holding" ? "" : `<div class="planned-note">Planned destination: <s>${code(ap.planned)}</s> ${esc(ap.planned && ap.planned.name || "")}</div>`}
     </div>
     <dl class="facts">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     <div class="sect"><h4>Timeline</h4><ol class="tl">${hist.length ? hist.map((h) => `<li style="--state:${sv(h.state)}"><time>${hm(h.at)}</time><i class="node"></i><div><b>${stateName(h.state)}${h.airport ? " · " + esc(h.airport) : ""}</b><p>${esc((h.reasons || []).join("; "))}</p></div></li>`).join("") : "<li><time></time><i></i><div><p>No changes yet</p></div></li>"}</ol></div>
