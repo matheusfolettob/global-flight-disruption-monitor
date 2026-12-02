@@ -32,8 +32,9 @@ class Assessment:
 
 def assess(
     ctx: Context, session: Session, flight: FlightRow, now: datetime, run_id: int | None,
-    errors: dict,
+    errors: dict, news: ProviderNews | None = None,
 ) -> Assessment:  # fmt: skip
+    """``news``: what a provider already said about this flight (the landing check)."""
     route = repo.route_of(flight, ctx.airports)
     if route is None:
         return Assessment(None, False, False)
@@ -41,7 +42,7 @@ def assess(
     row = repo.event_row(session, flight.id)
     current = repo.event_of(row) if row else None
 
-    decision = evaluate(route, positions, ctx.airports, current, now)
+    decision = evaluate(route, positions, ctx.airports, current, now, news)
     event, reasons = decision.event, list(decision.reasons)
     asked = False
     if decision.ask_providers and event is not None and event.state != State.CLOSED:
@@ -49,8 +50,10 @@ def assess(
         if last is None or now - last >= CONFIRM_EVERY:
             ctx.last_confirm[flight.id] = now
             asked = True
+            # Once a provider confirmed the airport, only the landing is missing: FR24 alone.
+            wingbits = None if event.provider_confirmed else ctx.sources.wingbits
             result = confirm(Suspect(route.callsign, flight.fr24_id, flight.icao24),
-                             ctx.sources.fr24, ctx.sources.wingbits)  # fmt: skip
+                             ctx.sources.fr24, wingbits)  # fmt: skip
             errors.update({f"confirm:{k}": v for k, v in result.errors.items()})
             if result.fr24 is not None:
                 repo.apply_summary(flight, result.fr24)

@@ -89,6 +89,7 @@ class World:
             return httpx.Response(200, json={"data": rows})
         if path == "/api/flight-summary/light":
             ids = params["flight_ids"].split(",")
+            self.calls.append("fr24 by id")
             return httpx.Response(200, json={"data": [self.by_id[i] for i in ids
                                                       if i in self.by_id]})  # fmt: skip
         if path == "/v1/flights" and request.method == "POST":
@@ -222,7 +223,7 @@ def test_a_diversion_from_list_to_closure(world):
         assert by_fr24["z1"].airport_right is True
         assert by_fr24["z2"].settled_by == "arrival" and by_fr24["z2"].outcome == "ok"
         assert by_fr24["z1"].snapshots == 2 and by_fr24["z1"].seen == 2
-    assert w.calls == ["GET /api/flight-summary/light"]  # the three in one request (15 per call)
+    assert w.calls == ["GET /api/flight-summary/light", "fr24 by id"]  # three in one request
 
 
 def test_listing_window_moves_on_and_never_overlaps(world):
@@ -393,3 +394,85 @@ def test_a_position_without_callsign_only_counts_inside_the_flight_time(world):
 
         assert same_flight(f, at(0), aps)  # in the air, as expected
         assert not same_flight(f, at(180), aps)  # hours after its landing: another flight
+
+
+# --- landing check (B26) -----------------------------------------------------------------
+
+
+def landed_world(w, actual="LEBL", landed=True):
+    """VY2001 MAD-BCN took off at T0-35 min; Wingbits saw it once mid-route, never arriving."""
+    takeoff, first = T0 - timedelta(minutes=35), T0 - timedelta(minutes=50)
+    w.listing = [fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL", first,
+                          takeoff=takeoff)]  # fmt: skip
+    run(w, "listing", T0)
+    w.aircraft = [wb_row("3443d1", "VLG2001", 41.0, -1.5, T0, heading=60)]
+    run(w, "snapshot", T0)
+    w.aircraft = []
+    w.by_id["z1"] = fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL", first,
+                             takeoff=takeoff, actual=actual,
+                             landed=T0 + timedelta(minutes=30) if landed else None)  # fmt: skip
+
+
+def by_id_calls(w):
+    return w.calls.count("fr24 by id")
+
+
+def test_a_flight_nobody_saw_arrive_is_asked_once_after_its_expected_landing(world):
+    w = world
+    landed_world(w)
+    early = run(w, "snapshot", T0 + timedelta(minutes=30))  # expected landing ~T0+21
+    assert "landing_check" not in early and by_id_calls(w) == 0
+    stats = run(w, "snapshot", T0 + timedelta(minutes=90))
+    assert stats["landing_check"]["asked"] == 1
+    assert stats["landing_check"]["landed_planned"] == 1
+    with db.session_scope() as s:
+        f = s.scalar(select(FlightRow))
+        assert f.landed_at is not None and f.actual_destination_icao == "LEBL"
+        assert s.scalar(select(EventRow)) is None
+    again = run(w, "snapshot", T0 + timedelta(minutes=180))
+    assert "landing_check" not in again and by_id_calls(w) == 1  # known now: never again
+
+
+def test_a_landing_elsewhere_out_of_coverage_becomes_a_diversion(world):
+    w = world
+    landed_world(w, actual="LEZG")
+    stats = run(w, "snapshot", T0 + timedelta(minutes=90))
+    assert stats["landing_check"]["landed_elsewhere"] == 1
+    with db.session_scope() as s:
+        e = s.scalar(select(EventRow))
+        assert e.airport_icao == "LEZG" and e.basis == "provider"
+        assert e.state == "closed" and e.closure == "post_landing_window_elapsed"
+
+
+def test_a_flight_still_flying_is_asked_again_three_times_at_most(world):
+    w = world
+    landed_world(w, landed=False, actual=None)
+    asked = []
+    for minutes in (90, 105, 135, 180, 225, 270):
+        stats = run(w, "snapshot", T0 + timedelta(minutes=minutes))
+        asked.append(stats.get("landing_check", {}).get("still_flying", 0))
+    assert asked == [1, 0, 1, 1, 0, 0]  # 45 min apart, 3 times, then left to the closure
+
+
+def test_unclear_mode_trusts_a_flight_last_seen_low_near_its_destination(world):
+    w = world
+    w.ctx.settings.fr24_landing_check = "unclear"
+    landed_world(w)
+    w.aircraft = [wb_row("3443d1", "VLG2001", 41.35, 1.8, T0 + timedelta(minutes=15),
+                         alt=4000)]  # 13 nm from Barcelona, descending  # fmt: skip
+    run(w, "snapshot", T0 + timedelta(minutes=15))
+    w.aircraft = []
+    stats = run(w, "snapshot", T0 + timedelta(minutes=90))
+    assert stats["landing_check"] == {"guessed_free": 1} and by_id_calls(w) == 0
+
+
+def test_all_mode_measures_the_free_guess(world):
+    w = world
+    landed_world(w)
+    w.aircraft = [wb_row("3443d1", "VLG2001", 41.35, 1.8, T0 + timedelta(minutes=15),
+                         alt=4000)]  # fmt: skip
+    run(w, "snapshot", T0 + timedelta(minutes=15))
+    w.aircraft = []
+    stats = run(w, "snapshot", T0 + timedelta(minutes=90))
+    assert stats["landing_check"]["guess_landed"] == 1
+    assert stats["landing_check"]["guess_right"] == 1

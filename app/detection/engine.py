@@ -8,7 +8,10 @@
    - the aircraft is on the ground at another airport -> **confirmed**, airport observed;
    - the trajectory moves away from the planned destination and lines up with another
      airport -> **possible**, airport *estimated*, with a confidence.
-2. Did it land? Only a provider gives the landing airport and time -> **landed**.
+2. Did it land? A provider gives the landing airport and time, or the aircraft is seen on the
+   ground at the alert's airport (time = that sighting) -> **landed**. Until then the
+   providers are asked again, even after they confirmed the diversion: on 2026-12-02 VY1200's
+   alert, confirmed by FR24, stayed open for 3 hours after the landing because nobody asked.
 3. Is it over? 30 min after the landing -> closed; 3 h without data -> closed
    (``expire``); landing at the planned destination of an event no provider confirmed ->
    dismissed (a stop that continues to the destination does not count).
@@ -43,7 +46,8 @@ class Decision:
     changed: bool
     reasons: tuple[str, ...] = ()
     ask_providers: bool = False
-    """True when a confirmation call is worth making (open, unconfirmed, or emergency)."""
+    """True when a provider call is worth making: an open alert not known to have landed
+    (to confirm it, then to learn the landing), or an emergency squawk."""
 
 
 @dataclass(frozen=True)
@@ -306,6 +310,22 @@ def evaluate(
 
     if (
         event is not None
+        and not news.landed_icao
+        and ground
+        and ground == event.airport_icao
+        and can_move(event.state, State.LANDED)
+    ):
+        event = replace(
+            event,
+            state=State.LANDED,
+            landed_icao=ground,
+            landed_at=last.observed_at,
+            confirmed_at=event.confirmed_at or now,
+        )
+        reasons.append(f"seen on the ground at {_name(ground, airports)}: landed")
+
+    if (
+        event is not None
         and news.landed_icao
         and news.landed_icao != planned
         and can_move(event.state, State.LANDED)
@@ -352,9 +372,7 @@ def evaluate(
         reasons.append("post-landing window elapsed")
 
     ask = bool(last and last.emergency_squawk) or (
-        event is not None
-        and event.state in (State.POSSIBLE, State.CONFIRMED)
-        and not event.provider_confirmed
+        event is not None and event.state in (State.POSSIBLE, State.CONFIRMED)
     )
     return Decision(event, event != current, tuple(reasons), ask)
 

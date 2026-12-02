@@ -22,12 +22,14 @@ flowchart TD
     K[Confirmation<br/>FR24 by id + Wingbits autopilot<br/>at most every 10 min]
     A[Alert<br/>Possible → Confirmed → Landed → Closed]
     D[Closure · next day 10:00 UTC<br/>chain each aircraft's flights<br/>FR24 only where the chain breaks]
+    LC[Landing check · in the snapshot<br/>flights nobody saw arrive<br/>FR24 by id after the expected landing]
     X[Nothing more]
 
     L --> F --> S --> C
     C -- no --> X
     C -- yes --> W --> E
     S --> E
+    S --> LC --> E
     E -- possible --> K --> A
     E -- on the ground elsewhere --> A
     F --> D
@@ -51,9 +53,10 @@ flowchart TD
 | Source | Use | Per day | Per month | Plan |
 | --- | --- | --- | --- | --- |
 | FR24 | listing | ~650 credits | | |
-| FR24 | confirmations | ~50 | | |
-| FR24 | closure (broken chains only) | ~100–150 | | |
-| **FR24** | | **~850** | **~25,000** | 60,000 (cap 1,900 a day) |
+| FR24 | confirmations, until each alert's landing is known | ~50 | | |
+| FR24 | landing check (`FR24_LANDING_CHECK=all`, calibration) | ~400–600 | | |
+| FR24 | closure (broken chains only; less once the landing check runs) | ~50–150 | | |
+| **FR24** | | **~1,300–1,450** | **~40,000** | 60,000 (cap 1,900 a day) |
 | Wingbits | snapshot, 1–3 requests × 96 | ~290 requests | | |
 | Wingbits | watch, 1 request every 2 min while anything is watched (~6 h a day assumed) | ~180 | | |
 | **Wingbits** | | **~470** | **~14,000** | 30,000 |
@@ -85,3 +88,6 @@ keeps its window until it succeeds).
 - The airborne window is estimated from FR24's times and the route length; it decides which
   flights the snapshot looks for and how coverage is counted, not the outcome of the closure.
 - Wingbits sees only where it has receivers; the Coverage tab shows the routes it misses.
+- A flight that stops sending data may have landed or left coverage. Only FR24 or a sighting
+  on the ground says it landed: the landing check asks FR24 about every flight nobody saw
+  arriving, after its expected landing (B26).

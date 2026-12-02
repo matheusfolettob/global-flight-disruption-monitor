@@ -74,7 +74,7 @@ def test_holding_near_destination_raises_nothing():
     assert event is None
 
 
-def test_turn_back_to_an_alternate_is_possible_then_confirmed_on_the_ground():
+def test_turn_back_to_an_alternate_is_possible_then_landed_on_the_ground():
     # MAD -> BCN, past Zaragoza near Lleida, turns back west to Zaragoza.
     track = fly((41.45, -0.2), BCN, 10) + fly(LLEIDA, ZAZ, 10, t0=12)
     event, log = run(MAD_BCN, track)
@@ -83,8 +83,10 @@ def test_turn_back_to_an_alternate_is_possible_then_confirmed_on_the_ground():
     assert 0.5 <= event.confidence <= 0.85 and log[-1].ask_providers
     ground = at(41.667, -1.04, 30, on_ground=True)
     d = evaluate(MAD_BCN, [*track, ground], AIRPORTS, event, ground.observed_at)
-    assert d.event.state == State.CONFIRMED and d.event.basis == Basis.OBSERVED
-    assert d.event.landed_at is None  # landing time only from a provider
+    # Seen on the ground at the alert's airport: it landed there (time = that sighting).
+    assert d.event.state == State.LANDED and d.event.basis == Basis.OBSERVED
+    assert d.event.landed_icao == "LEZG" and d.event.landed_at == ground.observed_at
+    assert not d.ask_providers
 
 
 def test_return_to_origin():
@@ -114,10 +116,12 @@ def test_provider_confirms_then_lands_then_closes():
     news = ProviderNews(diverted_to="LEVC", diverted_source="fr24")
     d = evaluate(BCN_MAD, track, AIRPORTS, None, T0 + timedelta(minutes=6), news)
     assert d.event.state == State.CONFIRMED and d.event.basis == Basis.PROVIDER
-    assert d.event.airport_icao == "LEVC" and not d.ask_providers
+    # Confirmed, but the landing is still unknown: keep asking (2026-12-02, VY1200).
+    assert d.event.airport_icao == "LEVC" and d.ask_providers
     landed = ProviderNews("LEVC", "fr24", "LEVC", T0 + timedelta(minutes=40))
     d = evaluate(BCN_MAD, track, AIRPORTS, d.event, T0 + timedelta(minutes=45), landed)
     assert d.event.state == State.LANDED and d.event.landed_icao == "LEVC"
+    assert not d.ask_providers
     d = evaluate(BCN_MAD, track, AIRPORTS, d.event, T0 + timedelta(minutes=71), landed)
     assert d.event.state == State.CLOSED and d.event.closure == Closure.POST_LANDING
     assert d.event.closed_at == T0 + timedelta(minutes=70)
@@ -130,15 +134,25 @@ def test_estimate_never_replaces_provider_airport():
     assert event.airport_icao == "LERS" and event.basis == Basis.PROVIDER
 
 
-def test_stop_and_continue_is_dismissed():
+def test_a_turn_that_ends_at_the_planned_destination_is_dismissed():
+    track = fly((41.45, -0.2), BCN, 10) + fly(LLEIDA, ZAZ, 10, t0=12)
+    event, _ = run(MAD_BCN, track)
+    assert event.state == State.POSSIBLE
+    at_bcn = at(41.297, 2.078, 120, on_ground=True)
+    d = evaluate(MAD_BCN, [*track, at_bcn], AIRPORTS, event, at_bcn.observed_at)
+    assert d.event.state == State.CLOSED and d.event.closure == Closure.DISMISSED
+
+
+def test_a_landing_elsewhere_counts_even_if_the_flight_goes_on_later():
     track = fly((41.45, -0.2), BCN, 10) + fly(LLEIDA, ZAZ, 10, t0=12)
     event, _ = run(MAD_BCN, track)
     ground = at(41.667, -1.04, 30, on_ground=True)
     event = evaluate(MAD_BCN, [*track, ground], AIRPORTS, event, ground.observed_at).event
-    assert event.state == State.CONFIRMED
+    assert event.state == State.LANDED
     at_bcn = at(41.297, 2.078, 120, on_ground=True)
     d = evaluate(MAD_BCN, [*track, ground, at_bcn], AIRPORTS, event, at_bcn.observed_at)
-    assert d.event.state == State.CLOSED and d.event.closure == Closure.DISMISSED
+    assert d.event.state == State.CLOSED and d.event.closure == Closure.POST_LANDING
+    assert d.event.landed_icao == "LEZG"
 
 
 def test_emergency_squawk_asks_providers_and_raises_confidence():
@@ -181,3 +195,19 @@ def test_provider_news_from_confirmation_result():
     n = ProviderNews.from_confirmation(r)
     assert (n.diverted_to, n.diverted_source, n.landed_icao) == ("LEVC", "fr24", "LEVC")
     assert ProviderNews.from_confirmation(None) == ProviderNews()
+
+
+def test_confirmed_by_a_provider_then_seen_on_the_ground_there_is_landed():
+    """2026-12-02 VY1200 BCN-RJL: FR24 reported BIO at 07:26, Wingbits saw it on the ground at
+    BIO at 07:39, and the alert stayed Confirmed with "no new data" for hours."""
+    track = fly(MID_BCN_MAD, MAD, 6)
+    news = ProviderNews(diverted_to="LEVC", diverted_source="fr24")
+    event = evaluate(BCN_MAD, track, AIRPORTS, None, T0 + timedelta(minutes=6), news).event
+    assert event.state == State.CONFIRMED
+    ground = at(39.489, -0.481, 40, on_ground=True)
+    d = evaluate(BCN_MAD, [*track, ground], AIRPORTS, event, ground.observed_at)
+    assert d.event.state == State.LANDED and d.event.landed_at == ground.observed_at
+    assert d.event.basis == Basis.PROVIDER  # the airport still comes from FR24
+    later = T0 + timedelta(minutes=71)
+    d = evaluate(BCN_MAD, [*track, ground], AIRPORTS, d.event, later)
+    assert d.event.state == State.CLOSED and d.event.closure == Closure.POST_LANDING

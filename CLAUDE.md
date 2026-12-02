@@ -45,7 +45,8 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
   Store `/gfdm/*`, Caddy with HTTPS and a password. FR24 and Wingbits answer from there. Only
   one place runs at a time: the Mac or AWS.
 - **Budget** (estimates, check `runs.spent` after the first days):
-  - FR24 Explorer: 60,000 credits a month, daily cap 1,900; expected ~850 a day.
+  - FR24 Explorer: 60,000 credits a month, daily cap 1,900; expected ~1,300–1,450 a day while
+    the landing check runs in `all` (calibration, B26), ~850 without it.
   - Wingbits: 30,000 requests a month; expected ~470 a day; the watch slows down if the
     month runs ahead.
 

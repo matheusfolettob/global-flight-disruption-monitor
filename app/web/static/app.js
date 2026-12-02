@@ -116,7 +116,8 @@ function meter(a) {
   return `<span class="meter" title="Confidence ${esc(a.band)}">${[1, 2, 3].map((i) => `<s class="${i <= n ? "on" : ""}"></s>`).join("")}<span>${esc(a.band)}</span></span>`;
 }
 function card(a) {
-  const m = ago(a.last_data_at), stale = m == null || m > STALE_MIN;
+  // A landed aircraft stops sending data: that is not a problem, so no warning then.
+  const m = ago(a.last_data_at), stale = a.state !== "landed" && (m == null || m > STALE_MIN);
   const right = a.kind === "return_to_origin" ? `<span class="tag rto">return to origin</span>`
     : `<span class="route">${esc(a.origin || "?")} → <s>${esc(a.planned || "?")}</s></span>`;
   const ap = a.candidate_ap;
@@ -124,7 +125,7 @@ function card(a) {
   return `<li><button class="card" data-id="${a.id}" style="--state:${sv(a.state)}">
     <div class="row"><span class="flight">${flName(a)}</span>${right}</div>
     <div class="row"><span class="to">${a.state === "landed" ? "Landed at" : "Heading to"} ${to}</span>${a.airport ? meter(a) : ""}</div>
-    <div class="row"><span class="upd ${stale ? "is-stale" : ""}">${stale ? "⚠ no new data, " : "updated "}${agoTxt(m)}</span><span class="upd">opened ${hm(a.opened_at)}</span></div>
+    <div class="row"><span class="upd ${stale ? "is-stale" : ""}">${a.state === "landed" && a.landed_at ? `landed ${hm(a.landed_at)}` : `${stale ? "⚠ no new data, " : "updated "}${agoTxt(m)}`}</span><span class="upd">opened ${hm(a.opened_at)}</span></div>
   </button></li>`;
 }
 function renderCenter() {

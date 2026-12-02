@@ -38,6 +38,7 @@ Only the lines you want to change; every setting has a default.
 | `LISTING_EVERY_MINUTES` | `30` | FR24 list of flights (B19) |
 | `LISTING_LAG_MINUTES` | `10` | the list stops this far behind now |
 | `LISTING_BACKFILL_HOURS` | `3` | after a stop, the list never goes further back |
+| `FR24_LANDING_CHECK` | `all` | flights Wingbits did not see arriving, asked to FR24 after their expected landing (B26): `all` (calibration), `unclear` (only when the free guess cannot tell), `off` |
 | `FR24_DAILY_CREDIT_CAP` | `1900` | FR24 credits a day, all uses together (plan: 60,000 a month) |
 | `FR24_CAP_OVERRIDES` | empty | one-off cap for a UTC day: `2026-12-01:3000` |
 | `SNAPSHOT_EVERY_MINUTES` | `15` | Wingbits look at the network (B20) |

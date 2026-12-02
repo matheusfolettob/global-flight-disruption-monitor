@@ -22,5 +22,7 @@ class Context:
     """Callsign of an airline aircraft not in the list -> when the snapshot first saw it."""
     looked_up: set[str] = field(default_factory=set)
     """Unlisted callsigns already asked to FR24 (once each)."""
+    landing_asked: dict[int, tuple[int, datetime]] = field(default_factory=dict)
+    """Flight id -> (times asked, last time) by the landing check."""
     route_cells: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
     """Cache: grid cells crossed by an origin-destination pair."""
