@@ -11,6 +11,8 @@
    looked up on FR24 by callsign (1 credit) and added to the list.
 4. Per flight: takeoff and arrival as Wingbits saw them, clues -> watch list, and the
    detection engine (an aircraft on the ground at another airport is an alert).
+5. Flights past their expected landing that nobody saw arriving: the landing check asks FR24
+   how they ended (``landing``).
 """
 
 import logging
@@ -21,7 +23,7 @@ from sqlalchemy.orm import Session
 from app.detection import clues
 from app.detection.engine import DEFAULT as ENGINE_CFG
 from app.detection.engine import ground_airport
-from app.pipeline import expected, grid
+from app.pipeline import expected, grid, landing
 from app.pipeline.assess import assess
 from app.pipeline.context import Context
 from app.sources.convert import callsign_matches
@@ -136,6 +138,15 @@ def look_up_unlisted(ctx: Context, session: Session, states: list[AircraftState]
 
 
 def run(ctx: Context, session: Session, run: RunRow, now: datetime, errors: dict) -> dict | None:
+    stats = look(ctx, session, run, now, errors)
+    checked = landing.check(ctx, session, now, run.id, errors)
+    if checked:
+        stats = {**(stats or {}), "landing_check": checked}
+    return stats
+
+
+def look(ctx: Context, session: Session, run: RunRow, now: datetime, errors: dict) -> dict:
+    """Steps 1-4: one Wingbits look at the flights that may be in the air."""
     wingbits = ctx.sources.wingbits
     if wingbits is None:
         errors["wingbits"] = "no WINGBITS_API_KEY: no positions"

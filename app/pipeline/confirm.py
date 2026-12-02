@@ -1,7 +1,8 @@
 """Ask the providers about one flight with an open, unconfirmed alert.
 
-Runs only for flights the engine already marked as a possible diversion, at most every
-``CONFIRM_EVERY`` per flight, so the paid calls stay few. Each provider is optional: a missing
+Runs only for flights with an open alert not yet known to have landed, at most every
+``CONFIRM_EVERY`` per flight, so the paid calls stay few. After a provider confirmed the
+airport only FR24 is asked, for the landing. Each provider is optional: a missing
 key, a failure or an exhausted budget is recorded and the other still runs.
 
 1. Flightradar24 flight summary, by ``fr24_id`` (1 credit while live): actual destination
@@ -50,26 +51,23 @@ class ConfirmationResult:
     errors: dict[str, str] = field(default_factory=dict)
 
 
+def fr24_signals(summary: FlightSummary) -> list[Signal]:
+    """What one FR24 flight summary says: diverted to, landed at."""
+    out = []
+    if summary.diverted_to:
+        out.append(Signal("fr24", "diverted_to", summary.diverted_to, summary.last_seen,
+                          f"planned {summary.planned_destination_icao}"))  # fmt: skip
+    if summary.landed_at:
+        out.append(Signal("fr24", "landed", summary.actual_destination_icao, summary.landed_at))
+    return out
+
+
 def _fr24_step(result: ConfirmationResult, fr24) -> None:
     rows = fr24.summaries_by_ids([result.suspect.fr24_id])
     summary = rows[0] if rows else None
     result.fr24 = summary
-    if summary is None:
-        return
-    if summary.diverted_to:
-        result.signals.append(
-            Signal(
-                "fr24",
-                "diverted_to",
-                summary.diverted_to,
-                summary.last_seen,
-                f"planned {summary.planned_destination_icao}",
-            )  # fmt: skip
-        )
-    if summary.landed_at:
-        result.signals.append(
-            Signal("fr24", "landed", summary.actual_destination_icao, summary.landed_at)
-        )
+    if summary is not None:
+        result.signals += fr24_signals(summary)
 
 
 def _wingbits_step(result: ConfirmationResult, wingbits) -> None:

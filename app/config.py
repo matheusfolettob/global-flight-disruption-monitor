@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     """A flight first seen in the last minutes may not be searchable yet: the window ends here."""
     listing_backfill_hours: float = 3
     """After a stop, the list never goes further back than this (older flights have landed)."""
+    fr24_landing_check: str = "all"
+    """How a flight Wingbits did not see arriving ended (B26): 'all' asks FR24 for every one
+    (calibration), 'unclear' only when the free guess cannot tell, 'off' never."""
 
     # Wingbits: positions (B20)
     wingbits_api_key: SecretStr | None = None
