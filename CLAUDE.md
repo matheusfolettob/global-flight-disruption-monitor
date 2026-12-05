@@ -37,6 +37,10 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
     FR24 only where the chain breaks; detected / late / missed / false alarm (B21).
 - **Dashboard** (`app/web/`, D3 map, dark theme): Live, History (alerts + watches), Coverage
   (per route), Crosscheck (the daily closure).
+- **Report** (B28): `app/report.py`, one Markdown file from the database only (jobs, spend,
+  list, coverage, landing check, clue precision, closure accuracy, every disruption and alert,
+  errors). Dashboard button ↓ or `/api/report?days=7`; shell `scripts/report.sh [days]`.
+  **To review the system, ask Matheus for this file first.**
 - **Running on AWS since 2026-12-01 22:27 UTC.** First listing: 56 flights; first snapshot:
   19 of 21 expected airborne seen, 0 unlisted. B25 fixed the listing's empty-window bug.
 - **Database**: fresh schema, migrations 0001–0002, Docker volume `pipeline` (B23). The OpenSky-era
@@ -62,5 +66,5 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
 `app/sources` (FR24 and Wingbits clients, HTTP, budget), `app/pipeline` (listing, snapshot,
 watch, closure, confirm, assess, expected, coverage, grid), `app/detection` (clues, engine),
 `app/storage` (tables, repo, airports), `app/worker.py`, `app/web`, `migrations/` (0001–0002),
-`tests/` (no real API; `test_pipeline.py` runs the four jobs end to end), `scripts/` (start,
-stop, logs, keys, check, cloud-start), `deploy/aws/`, `docs/`.
+`app/report.py`, `tests/` (no real API; `test_pipeline.py` runs the four jobs end to end),
+`scripts/` (start, stop, logs, keys, check, cloud-start, report), `deploy/aws/`, `docs/`.

@@ -12,6 +12,7 @@ Endpoints
 - GET /api/coverage?hours=24  per snapshot: flights expected in the air vs seen; per route
 - GET /api/closure            daily closure, one row per day
 - GET /api/closure/{day}      that day's diverted/returned flights, false alarms, settling
+- GET /api/report?days=7      one Markdown file of everything above, to download (B28)
 - GET /health                 the app and the database answer
 """
 
@@ -19,10 +20,11 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select, text
 
+from app import report
 from app.config import get_settings
 from app.pipeline import coverage, expected
 from app.sources.factory import build_sources
@@ -351,6 +353,20 @@ def closure_day(day: str):
         out.sort(key=lambda x: (order.get(x["outcome"], 9), x["flight"] or ""))
         return {"day": day, "settled_by": settled, "coverage_buckets": buckets, "flights": out,
                 "ok_flights": sum(c.outcome == "ok" for c, _ in rows)}  # fmt: skip
+
+
+@app.get("/api/report")
+def report_file(days: int = 7):
+    """The Markdown report (database only), as a file to download and send."""
+    now = datetime.now(UTC)
+    with session_scope() as s:
+        body = report.build(s, days, now)
+    name = f"gfdm-report-{now:%Y-%m-%d-%H%M}Z.md"
+    return PlainTextResponse(
+        body,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 @app.get("/")

@@ -82,3 +82,18 @@ def test_page_and_assets_are_served(world):  # noqa: F811
     client = TestClient(app)
     assert "Flight Disruption Monitor" in client.get("/").text
     assert client.get("/static/app.js").status_code == 200
+
+
+def test_report_file(story):
+    """The Markdown report reads the same story: one alert, confirmed by FR24 (ZAZ)."""
+    client = TestClient(app)
+    r = client.get("/api/report?days=3")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/markdown")
+    assert "attachment" in r.headers["content-disposition"]
+    md = r.text
+    for section in ("## 1. Jobs", "## 2. Spend", "## 4. Wingbits coverage", "## 7. Closure",
+                    "## 9. Every disruption", "## 11. Errors"):  # fmt: skip
+        assert section in md
+    assert "| VY2001 | MAD-BCN | diversion | confirmed | provider | 1.00 | ZAZ |" in md
+    assert "| receding | 1 | 1 | 1 |" in md and "1 closed days" in md
