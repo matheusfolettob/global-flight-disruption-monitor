@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from app.config import Settings, get_settings
+from app.notify import ses_mailer
 from app.pipeline import closure, listing, snapshot, watch
 from app.pipeline.context import Context
 from app.sources.factory import build_sources
@@ -106,9 +107,11 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")  # fmt: skip
     if settings.run_mode != "live":
         raise SystemExit("RUN_MODE is not 'live' in .env: the worker only runs with real sources.")
-    ctx = Context(settings, build_sources(settings))
+    ctx = Context(settings, build_sources(settings), mailer=ses_mailer(settings))
     logger.info("sources: %s · airlines: %s", ", ".join(ctx.sources.configured()) or "none",
                 ", ".join(settings.airlines))  # fmt: skip
+    logger.info("alert e-mails: %s", f"on, to {len(settings.alert_recipients)} address(es)"
+                if ctx.mailer else "off (ALERT_EMAIL_TO / ALERT_EMAIL_FROM not set)")  # fmt: skip
     schedule = jobs(settings)
     if args.once:
         job = next(j for j in schedule if j.name == args.once)

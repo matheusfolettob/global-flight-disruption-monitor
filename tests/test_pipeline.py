@@ -145,6 +145,8 @@ def flying(start, target, minutes):
 
 def test_a_diversion_from_list_to_closure(world):
     w = world
+    sent = []
+    w.ctx.mailer = sent.append
     w.listing = [
         fr24_row("z1", "VY2001", "EC-MLD", "3443D1", "LEMD", "LEBL", T0 - timedelta(minutes=50),
                  takeoff=T0 - timedelta(minutes=35)),
@@ -189,6 +191,10 @@ def test_a_diversion_from_list_to_closure(world):
         watch_runs = s.scalars(select(RunRow).where(RunRow.job == "watch")).all()
         assert sum(r.spent.get("fr24", 0) for r in watch_runs) == 1  # one confirmation
     assert "GET /v1/flights/3443d1/path" in w.calls and "GET /v1/flights/3443d1" in w.calls
+    # Confirmed in the same watch that opened it: one e-mail, the confirmed one (B29).
+    assert [m.kind for m in sent] == ["confirmed"]
+    assert "VY2001 MAD→BCN to ZAZ" in sent[0].subject
+    assert "https://www.flightradar24.com/data/flights/vy2001#z1" in sent[0].html
 
     # It lands at Zaragoza; the watch sees it on the ground there.
     landed_at = T0 + timedelta(minutes=38)
@@ -198,6 +204,7 @@ def test_a_diversion_from_list_to_closure(world):
     with db.session_scope() as s:
         f = s.scalar(select(FlightRow).where(FlightRow.fr24_id == "z1"))
         assert f.arrived_icao == "LEZG"
+    assert len(sent) == 1  # the landing sends nothing
 
     # Next morning: the aircraft leaves Zaragoza (chain broken); VY3001's aircraft leaves
     # Palma (chain linked). The closure asks FR24 only about VY2001.

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from app.config import Settings
+from app.notify import Mailer
 from app.sources.factory import Sources
 from app.sources.models import Airport
 
@@ -26,3 +27,5 @@ class Context:
     """Flight id -> (times asked, last time) by the landing check."""
     route_cells: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
     """Cache: grid cells crossed by an origin-destination pair."""
+    mailer: Mailer | None = None
+    """Sends the alert e-mails (B29); None when they are off."""

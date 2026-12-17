@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app import notify
 from app.detection.engine import ProviderNews, evaluate, expire
 from app.detection.models import Event, State
 from app.pipeline.confirm import CONFIRM_EVERY, Suspect, confirm
@@ -69,15 +70,29 @@ def assess(
 
     changed = event is not None and event != current
     if changed:
-        repo.save_event(session, flight.id, event, tuple(reasons), now)
+        saved = repo.save_event(session, flight.id, event, tuple(reasons), now)
         logger.info("%s %s %s: %s", event.callsign, event.state, event.airport_icao,
                     "; ".join(reasons))  # fmt: skip
+        _email(ctx, flight, current, event, positions, saved.id, errors)
     if event is not None and current is None:
         _fetch_path(ctx, session, flight, run_id, errors, "open", now)
     if event is not None and event.state in ENDED and (current is None or
                                                       current.state not in ENDED):  # fmt: skip
         _fetch_path(ctx, session, flight, run_id, errors, "end", now)
     return Assessment(event, changed, asked)
+
+
+def _email(ctx: Context, flight: FlightRow, before: Event | None, after: Event, positions,
+           event_id: int, errors: dict) -> None:  # fmt: skip
+    """The alert e-mail this change deserves (B29), if e-mails are on."""
+    kind = notify.kind_to_send(before, after)
+    if kind is None or ctx.mailer is None:
+        return
+    last = max(positions, key=lambda p: p.observed_at) if positions else None
+    msg = notify.build(kind, after, ctx.airports, fr24_id=flight.fr24_id,
+                       registration=flight.registration, last=last,
+                       dashboard_url=ctx.settings.dashboard_url, event_id=event_id)  # fmt: skip
+    notify.deliver(ctx.mailer, msg, errors)
 
 
 ENDED = (State.LANDED, State.CLOSED)

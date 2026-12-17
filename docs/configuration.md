@@ -47,3 +47,7 @@ Only the lines you want to change; every setting has a default.
 | `WINGBITS_MONTHLY_REQUESTS` | `30000` | |
 | `CLOSURE_HOUR_UTC` | `10` | the previous UTC day is closed after this hour (B21) |
 | `CLOSURE_MAX_CREDITS` | `400` | FR24 credits one closure may spend |
+| `ALERT_EMAIL_TO` | empty | alert e-mails (B29): recipients, comma separated; on AWS from Parameter Store `/gfdm/ALERT_EMAIL_TO` |
+| `ALERT_EMAIL_FROM` | empty | sender verified in Amazon SES; on AWS `/gfdm/ALERT_EMAIL_FROM`. E-mails are off while either is empty |
+| `AWS_REGION` | `us-east-2` | SES region (cloud-start.sh sets the machine's) |
+| `DASHBOARD_URL` | empty | dashboard address for the e-mail's link (cloud-start.sh sets it) |
