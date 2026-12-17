@@ -10,6 +10,11 @@ x-app: &app
     # (scripts/cloud-start.sh from Parameter Store). Never written in a file of this folder.
     FR24_API_TOKEN: ${FR24_API_TOKEN:-}
     WINGBITS_API_KEY: ${WINGBITS_API_KEY:-}
+    # Alert e-mails (B29): from Parameter Store on AWS (cloud-start.sh) or from .env.
+    ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+    ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+    AWS_REGION: ${AWS_REGION:-}
+    DASHBOARD_URL: ${DASHBOARD_URL:-}
 
 services:
   db:

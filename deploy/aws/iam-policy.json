@@ -4,8 +4,23 @@
     {
       "Sid": "ReadGfdmParametersOnly",
       "Effect": "Allow",
-      "Action": ["ssm:GetParametersByPath", "ssm:GetParameters", "ssm:GetParameter"],
-      "Resource": ["arn:aws:ssm:*:*:parameter/gfdm", "arn:aws:ssm:*:*:parameter/gfdm/*"]
+      "Action": [
+        "ssm:GetParametersByPath",
+        "ssm:GetParameters",
+        "ssm:GetParameter"
+      ],
+      "Resource": [
+        "arn:aws:ssm:*:*:parameter/gfdm",
+        "arn:aws:ssm:*:*:parameter/gfdm/*"
+      ]
+    },
+    {
+      "Sid": "SendAlertEmails",
+      "Effect": "Allow",
+      "Action": [
+        "ses:SendEmail"
+      ],
+      "Resource": "*"
     }
   ]
 }

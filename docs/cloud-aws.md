@@ -79,6 +79,37 @@ not answer AWS addresses. Wingbits answered from this machine on 2026-11-29. FR2
 called from AWS yet: after the first start, the footer's FR24 line and the first listing in
 `scripts/logs.sh` show whether it answers.
 
+## Alert e-mails (B29)
+
+The worker sends three e-mails, each once per alert: **possible diversion** (trajectory
+only), **alert: holding** near the destination, **confirmed diversion** (FR24 or the aircraft
+seen on the ground elsewhere). Each has a button to the flight on Flightradar24 and one to
+the alert in the dashboard. Amazon SES sends them with the machine's role (no key); a few
+e-mails a day cost practically nothing.
+
+1. **Verify the addresses.** Amazon SES (in `us-east-2`) → Configuration → Identities →
+   Create identity → Email address → the sender, then the same for each recipient (open the
+   link SES mails to each). A new account is in the SES *sandbox*: it can only send to
+   verified addresses, which is enough for personal use. To send to anyone: Account
+   dashboard → Request production access.
+2. **Allow the role to send.** IAM → Roles → `gfdm-ec2` → the inline policy
+   `read-gfdm-parameters` → Edit → JSON → paste `deploy/aws/iam-policy.json` again (it now
+   has `SendAlertEmails`, `ses:SendEmail`) → Save.
+3. **Let the containers use the role.** EC2 → instance `gfdm` → Actions → Instance settings →
+   Modify instance metadata options → Metadata response hop limit **2** → Save. The worker runs
+   inside a container, one network hop further than the machine; with hop limit 1 it gets no
+   credentials (`Unable to locate credentials`).
+4. **Addresses.** Parameter Store → Create parameter, type `String`:
+   `/gfdm/ALERT_EMAIL_FROM` (the verified sender) and `/gfdm/ALERT_EMAIL_TO` (one or more
+   verified recipients, comma separated).
+5. **Restart and test.** Session Manager, `sudo -i`, `cd /opt/gfdm`, `systemctl restart gfdm`
+   (the start says "Alert e-mails on"), then
+   `docker compose exec worker python -m app.notify --test`: three e-mails marked `[TEST]`
+   arrive, one of each kind. A failure prints SES's reason. In real use a failed e-mail is in
+   the run's errors (`email:<kind>`, report and `runs`).
+
+To stop the e-mails: delete `/gfdm/ALERT_EMAIL_TO` and `systemctl restart gfdm`.
+
 ## Every day
 
 Shell: EC2 → instance `gfdm` → Connect → Session Manager → Connect, then `sudo -i`,
@@ -93,6 +124,7 @@ Shell: EC2 → instance `gfdm` → Connect → Session Manager → Connect, then
 | Close one day now (asks before spending) | `docker compose exec worker python -m app.pipeline.closure --day 2026-12-02` |
 | Change a setting | edit `/opt/gfdm/.env`, then `systemctl restart gfdm` |
 | Change a key | Parameter Store, then `systemctl restart gfdm` |
+| Send the three test e-mails | `docker compose exec worker python -m app.notify --test` |
 
 The closure skips the first, partly watched, UTC day on its own (it starts with the first day
 that began after the worker's first listing). A `CROSSCHECK_FIRST_DAY` line left in `.env` by

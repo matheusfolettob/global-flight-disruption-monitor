@@ -49,6 +49,19 @@ class Settings(BaseSettings):
     closure_max_credits: int = 400
     """FR24 credits one closure may spend on the flights the chain cannot settle."""
 
+    # Alert e-mails through Amazon SES (B29); off unless both addresses are set
+    alert_email_to: str = ""
+    """Recipients, comma separated (in the SES sandbox each one must be verified)."""
+    alert_email_from: str = ""
+    """Sender: an address or domain verified in SES."""
+    aws_region: str = "us-east-2"
+    dashboard_url: str = ""
+    """Public address of the dashboard, for the e-mail's link (cloud-start.sh sets it)."""
+
+    @property
+    def alert_recipients(self) -> list[str]:
+        return [a.strip() for a in self.alert_email_to.split(",") if a.strip()]
+
     @property
     def airlines(self) -> list[str]:
         return [a.strip().upper() for a in self.monitored_airlines.split(",") if a.strip()]

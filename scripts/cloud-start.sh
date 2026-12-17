@@ -51,7 +51,7 @@ found=" "
 while IFS=$'\t' read -r name value; do
   n="${name#/gfdm/}"
   case "$n" in
-    FR24_API_TOKEN|WINGBITS_API_KEY|DASHBOARD_PASSWORD|DASHBOARD_USER|GFDM_DOMAIN)
+    FR24_API_TOKEN|WINGBITS_API_KEY|DASHBOARD_PASSWORD|DASHBOARD_USER|GFDM_DOMAIN|ALERT_EMAIL_TO|ALERT_EMAIL_FROM)
       export "$n=$value"; found+="$n " ;;
   esac
 done <<< "$params"
@@ -70,11 +70,21 @@ if [ -z "${GFDM_DOMAIN:-}" ]; then
   GFDM_DOMAIN="${IP//./-}.sslip.io"
 fi
 export GFDM_DOMAIN DASHBOARD_USER="${DASHBOARD_USER:-gfdm}"
+# For the alert e-mails (B29): SES in this region, and the dashboard link in each e-mail.
+export AWS_REGION="$REGION" DASHBOARD_URL="https://$GFDM_DOMAIN"
 DASHBOARD_HASH="$(docker run --rm caddy:2-alpine caddy hash-password --plaintext "$DASHBOARD_PASSWORD")"
 export DASHBOARD_HASH
 unset DASHBOARD_PASSWORD
 
-# 6. Up.
+# 6. Alert e-mails (B29): the worker calls SES from inside a container with the machine's role,
+#    which needs the instance metadata reachable one network hop further (hop limit 2).
+if [ -n "${ALERT_EMAIL_TO:-}" ]; then
+  say "Alert e-mails on (to: ${ALERT_EMAIL_TO}). If none arrive, check docs/cloud-aws.md, 'Alert e-mails'."
+else
+  say "Alert e-mails off (no /gfdm/ALERT_EMAIL_TO in Parameter Store)."
+fi
+
+# 7. Up.
 say "Starting: database, migrations, worker, dashboard, HTTPS door..."
 docker compose up -d --build --remove-orphans
 for _ in $(seq 1 90); do

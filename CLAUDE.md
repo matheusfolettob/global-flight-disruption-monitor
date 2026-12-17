@@ -41,6 +41,8 @@ Context for any AI session (or person) working on this repository. Owner: Matheu
   list, coverage, landing check, clue precision, closure accuracy, every disruption and alert,
   errors). Dashboard button ↓ or `/api/report?days=7`; shell `scripts/report.sh [days]`.
   **To review the system, ask Matheus for this file first.**
+- **Alert e-mails** (B29): `app/notify.py`, Amazon SES; possible, holding and confirmed, once
+  each per alert, with a Flightradar24 link. Setup and test: `docs/cloud-aws.md`, 'Alert e-mails'.
 - **Running on AWS since 2026-12-01 22:27 UTC.** First listing: 56 flights; first snapshot:
   19 of 21 expected airborne seen, 0 unlisted. B25 fixed the listing's empty-window bug.
 - **Database**: fresh schema, migrations 0001–0002, Docker volume `pipeline` (B23). The OpenSky-era
